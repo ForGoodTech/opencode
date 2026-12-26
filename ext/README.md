@@ -1,0 +1,34 @@
+# OpenCode extensions for SurestInfo
+
+The integration lives under ext. The rest of this checkout follows upstream
+OpenCode v1.2.27. The SurestInfo workspace pins the fork as its opencode
+submodule and owns the WebRTC gateway, operator configuration and browser UI.
+
+## Layout
+
+- docker/pi contains the base image, JSON line entrypoint and native HTTP
+  and event adapter. Run docker/pi/build_image.sh from this directory.
+- docker/pi-camera and docker/pi-web provide optional tooling layers on the
+  base image. They inherit the same request protocol.
+- app-server-protocol-export/openapi.json points to the OpenAPI schema shipped
+  with the upstream SDK so there is only one copy. The .opencode-release
+  file pins the CLI version used by the image builders.
+- examples/smoke.test.mjs exercises streaming, session lookup, resume and
+  history with the real OpenCode CLI and a local inference fixture.
+- opencode-upgrade/check.mjs checks the release pins, API routes and events.
+
+## Verify and upgrade
+
+Run these commands from ext with Node 24 and the matching opencode binary on
+PATH. The smoke test uses disposable storage. Initial startup can download
+provider dependencies. No inference keys are required.
+
+```sh
+node opencode-upgrade/check.mjs
+node examples/smoke.test.mjs
+```
+
+For an upgrade, create a new branch at the desired upstream release tag,
+replay the ext changes, update the release marker, image defaults and
+documentation, and rerun both checks. Build and test the images before
+advancing the workspace gitlink and its default gateway image tag together.

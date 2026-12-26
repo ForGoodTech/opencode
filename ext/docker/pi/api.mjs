@@ -1,0 +1,78 @@
+// OpenCode v1 sessions and message parts are native to this runtime.
+export async function execute(base, request, model, emit) {
+    async function api(path, body) {
+        const response = await fetch(base + path, body === undefined ? {} : {
+            method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify(body)
+        });
+        if (!response.ok) throw Error('OpenCode request failed');
+        return response.json();
+    }
+    // Bound each frame even for JSON-escaped control characters and emoji.
+    function text(kind, value) {
+        const chars = Array.from(value);
+        for (let i=0; i<chars.length; i+=1800) emit({kind, text:chars.slice(i,i+1800).join('')});
+    }
+    emit({kind:'model', model});
+    if (request.type === 'oc.list') {
+        for (const s of await api('/session?roots=true&limit=100')) {
+            if (!s.parentID) emit({kind:'session', session:s.id, title:s.title.slice(0,250)});
+        }
+        return;
+    }
+    let id = request.session;
+    if (!id && request.type === 'oc.prompt') {
+        const session = await api('/session', {title:request.text.trim().slice(0,72)});
+        id = session.id;
+        emit({kind:'created', session:id, title:session.title});
+    }
+    const path = '/session/'+encodeURIComponent(id)+'/message';
+    if (request.type === 'oc.history') {
+        for (const {info, parts} of await api(path+'?limit=100')) {
+            for (const part of parts) {
+                if (part.type !== 'text' || part.synthetic || part.ignored) continue;
+                emit({kind:'message', role:info.role});
+                text('text', part.text);
+            }
+        }
+        return;
+    }
+    if (request.type !== 'oc.prompt') throw Error('Unknown action');
+    const controller = new AbortController();
+    const events = await fetch(base+'/event',{signal:controller.signal});
+    if (!events.ok) throw Error('Events unavailable');
+    const stream = progress(events.body, id, emit, text).catch(()=>{});
+    try {
+        const split = model.indexOf('/');
+        const result = await api(path, {
+            model:{providerID:model.slice(0,split), modelID:model.slice(split+1)},
+            parts:[{type:'text',text:request.text}]
+        });
+        if (result.info?.error) throw Error('Generation failed');
+        // The HTTP result reconciles missing events and replaces partial text.
+        controller.abort();
+        await stream;
+        emit({kind:'final'});
+        text('text',result.parts.filter(p=>p.type==='text' && !p.ignored && !p.synthetic).map(p=>p.text).join('\n'));
+    } finally {controller.abort();}
+}
+
+async function progress(body, id, emit, text) {
+    let pending = '';
+    const parts = new Set();
+    for await (const chunk of body.pipeThrough(new TextDecoderStream())) {
+        pending += chunk;
+        const lines = pending.split('\n');
+        pending = lines.pop();
+        for (const line of lines) {
+            if (!line.startsWith('data:')) continue;
+            const {type, properties:p} = JSON.parse(line.slice(5));
+            if (type==='message.part.updated' && p.part.sessionID===id) {
+                if (p.part.type==='text') parts.add(p.part.id);
+                if (p.part.type==='tool') emit({kind:'tool', tool:p.part.tool, status:p.part.state.status});
+            }
+            if (type==='message.part.delta' && p.sessionID===id && p.field==='text' && parts.has(p.partID)) {
+                text('delta',p.delta);
+            }
+        }
+    }
+}
