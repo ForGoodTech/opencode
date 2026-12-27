@@ -1,0 +1,121 @@
+// Native integration test. Inference stays on loopback and uses no real key.
+import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
+import {once} from 'node:events';
+import {createServer} from 'node:http';
+import {mkdtemp,rm,readFile,writeFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {existsSync} from 'node:fs';
+import {join} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {setTimeout as delay} from 'node:timers/promises';
+
+const home = await mkdtemp(join(tmpdir(),'si-test-'));
+const env = {PATH:process.env.PATH,HOME:home,TMPDIR:home,OPENCODE_DISABLE_AUTOUPDATE:'true',
+    OPENCODE_DISABLE_MODELS_FETCH:'true',OPENCODE_DISABLE_DEFAULT_PLUGINS:'true'};
+const start = name=>spawn(process.execPath, [fileURLToPath(new URL('../docker/pi/'+name+'.mjs',import.meta.url))],
+    {env, cwd:home, stdio:['pipe','pipe','inherit']});
+let count = 0;
+const mock = createServer(async (req,res)=>{
+    let input='';
+    for await (const chunk of req) input+=chunk;
+    const {model} = JSON.parse(input);
+    count++;
+    if (model==='empty') {
+        res.writeHead(402,{'Content-Type':'application/json'});
+        return res.end(JSON.stringify({error:{message:'Your balance is empty. private-fixture'}}));
+    }
+    res.writeHead(200,{'Content-Type':'text/event-stream'});
+    for (const [delta,finish_reason] of [[{role:'assistant',content:'Hello'},null],[{content:' again'},null],[{},'stop']]) {
+        await delay(150);
+        res.write('data: '+JSON.stringify({id:'test',model,created:1234,
+            object:'chat.completion.chunk',choices:[{index:0,delta,finish_reason}]})+'\n\n');
+        if (model==='slow') return;
+    }
+    res.end('data: [DONE]\n\n');
+});
+mock.listen(0,'127.0.0.1');
+await once(mock,'listening');
+const config = {
+    model:'test/local',small_model:'test/local',enabled_providers:['test'],
+    allowedModels:['test/local','test/empty','test/slow'],
+    provider:{test:{npm:'@ai-sdk/openai-compatible',name:'Mock',
+        options:{baseURL:'http://127.0.0.1:'+mock.address().port+'/v1',apiKey:'fixture'},
+        models:{local:{name:'Local'},empty:{name:'Empty'},slow:{name:'Slow'}}}}
+};
+// Record the process identity across requests and simulate a server failure.
+const binary = process.env.PATH.split(':').map(dir=>join(dir,'opencode')).find(existsSync);
+assert.ok(binary);
+await writeFile(join(home,'opencode'), `#!/bin/sh
+echo $$ > "$HOME/pid"
+exec "$BINARY" "$@"
+`,{mode:0o700});
+env.PATH = home+':'+env.PATH;
+env.BINARY = binary;
+const pid = async ()=>Number(await readFile(join(home,'pid'),'utf8'));
+const service = start('service');
+async function run(request, cancel=false) {
+    const client = start('client');
+    const timeout = setTimeout(()=>client.kill(),90000);
+    let output='';
+    client.stdout.setEncoding('utf8').on('data',chunk=>{
+        output+=chunk;
+        if (cancel && output.includes('"kind":"delta"')) {
+            cancel=false;
+            client.stdin.write('cancel\n');
+        }
+    });
+    client.stdin.write(JSON.stringify({config,request})+'\n');
+    const [code] = await once(client,'close');
+    clearTimeout(timeout);
+    assert.equal(code,0);
+    assert.ok(!output.includes('fixture'));
+    const events = output.trim().split('\n').map(line=>JSON.parse(line));
+    assert.equal(events.at(-1).kind,'done');
+    assert.equal(service.exitCode,null);
+    console.log(request.type,request.model||'',events.map(e=>e.code||e.kind).join(' '));
+    return events;
+}
+try {
+    const list=await run({type:'oc.list'});
+    assert.deepEqual(list.find(e=>e.kind==='models').models,config.allowedModels);
+    assert.equal(count,0);
+    const first = await pid();
+    const request={type:'oc.prompt',text:'hello',model:'test/empty'};
+    const failed=await run(request);
+    assert.ok(failed.some(e=>e.code==='balance'));
+    const session=failed.find(e=>e.kind==='created').session;
+    assert.ok((await run({...request,model:'test/missing'})).some(e=>e.code==='settings'));
+    const success=await run({...request,session,model:'test/local',agent:'plan'});
+    assert.ok(success.some(e=>e.text==='Hello again'));
+    const cancelled=await run({...request,session,model:'test/slow'},true);
+    assert.ok(cancelled.some(e=>e.code==='cancelled'));
+    assert.ok((await run({...request,session,model:'test/local'})).some(e=>e.text==='Hello again'));
+    assert.ok((await run({type:'oc.history',session})).some(e=>e.text==='Hello again'));
+    assert.ok((await run({type:'oc.list'})).some(e=>e.session===session));
+    assert.ok((await run({type:'oc.history',session})).some(e=>e.role==='user' && e.agent==='plan'));
+    const rename=await run({type:'oc.rename',session,text:'Renamed thread'});
+    assert.ok(rename.some(e=>e.kind==='renamed' && e.session===session && e.title==='Renamed thread'));
+    assert.equal(await pid(),first);
+    assert.ok(Number.isSafeInteger(first) && first > 1);
+    process.kill(first, 'SIGKILL');
+    await delay(200);
+    const restored = await run({type:'oc.list'});
+    assert.ok(restored.some(e=>e.session===session));
+    assert.notEqual(await pid(),first);
+    const second = await pid();
+    config.provider.test.options.apiKey='rotated-fixture';
+    const rotated = await run({type:'oc.list'});
+    assert.ok(rotated.some(e=>e.kind==='runtime' && e.reused===false));
+    assert.notEqual(await pid(),second);
+    assert.ok(rotated.some(e=>e.session===session && e.title==='Renamed thread' && e.createdAt>0));
+    assert.ok((await run({type:'oc.delete',session})).some(e=>e.kind==='deleted' && e.session===session));
+    assert.ok(!(await run({type:'oc.list'})).some(e=>e.session===session));
+    console.log('Persistent OpenCode billing failure, recovery, cancellation, rotation and history passed');
+} finally {
+    service.kill();
+    if (service.exitCode===null && service.signalCode===null) await once(service,'close');
+    mock.closeAllConnections();
+    mock.close();
+    await rm(home,{recursive:true,force:true});
+}

@@ -6,7 +6,7 @@ submodule and owns the WebRTC gateway, operator configuration and browser UI.
 
 ## Layout
 
-- docker/pi contains the base image, JSON line entrypoint and native HTTP
+- docker/pi contains the base image, persistent service, single-request entrypoint and native HTTP
   and event adapter. Run docker/pi/build_image.sh from this directory.
 - docker/pi-camera and docker/pi-web provide optional tooling layers on the
   base image. They inherit the same request protocol.
@@ -15,6 +15,8 @@ submodule and owns the WebRTC gateway, operator configuration and browser UI.
   file pins the CLI version used by the image builders.
 - examples/smoke.test.mjs exercises streaming, session lookup, resume and
   history with the real OpenCode CLI and a local inference fixture.
+- examples/service.test.mjs checks the persistent service, cancellation, billing
+  error handling, process recovery and provider configuration changes.
 - opencode-upgrade/check.mjs checks the release pins, API routes and events.
 
 ## Verify and upgrade
@@ -26,6 +28,7 @@ provider dependencies. No inference keys are required.
 ```sh
 node opencode-upgrade/check.mjs
 node examples/smoke.test.mjs
+node examples/service.test.mjs
 ```
 
 For an upgrade, create a new branch at the desired upstream release tag,
