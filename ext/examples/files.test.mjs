@@ -1,0 +1,76 @@
+import assert from 'node:assert/strict';
+import {createHash,randomBytes} from 'node:crypto';
+import {spawnSync} from 'node:child_process';
+import * as fs from 'node:fs';
+import {join} from 'node:path';
+import {tmpdir} from 'node:os';
+import {fileURLToPath} from 'node:url';
+import {files,images} from '../docker/pi/files.mjs';
+
+const before = process.cwd();
+const home = fs.mkdtempSync(join(tmpdir(),'si-files-'));
+const root = join(home,'uploads');
+const transfer = 'a'.repeat(32);
+const hash = bytes=>createHash('sha256').update(bytes).digest('hex');
+const block = 512*1024;
+const send = (bytes,meta)=>files({op:'append',data:bytes.toString('base64'),digest:hash(bytes),...meta});
+try {
+    process.chdir(home);
+    process.env.TMPDIR=home;
+    assert.deepEqual(files({op:'list'}).items,[]);
+    assert.equal(fs.readFileSync(join(root,'.gitignore'),'utf8'),'*\n');
+    assert.throws(()=>files({op:'list',path:'missing'}));
+    const bytes = randomBytes(block+1);
+    const meta = {path:'folder/hello.txt',transfer,size:bytes.length};
+    const request = (op,opts)=>files({op,...meta,...opts});
+    assert.equal(request('begin').offset,0);
+    assert.throws(()=>send(bytes.subarray(0,block),{...meta,digest:'bad'}));
+    assert.equal(send(bytes.subarray(0,block),meta).offset,block);
+    assert.equal(request('begin').offset,block);
+    assert.throws(()=>request('finish',{offset:meta.size}));
+    assert.throws(()=>send(bytes.subarray(0,block),meta));
+    assert.equal(send(bytes.subarray(block),{...meta,offset:block}).offset,bytes.length);
+    request('finish',{offset:meta.size});
+    assert.throws(()=>request('begin'));
+    const first = request('read',{transfer:''});
+    assert.equal(first.digest,hash(bytes.subarray(0,block)));
+    assert.throws(()=>request('read',{offset:block,transfer:'wrong'}));
+    const second = request('read',{offset:block,transfer:first.transfer});
+    assert.deepEqual(Buffer.concat([first,second].map(item=>Buffer.from(item.data,'base64'))),bytes);
+    files({op:'mkdir',path:'new'});
+    request('move',{destination:'new/data.txt'});
+    assert.throws(()=>files({op:'delete',path:'new'}));
+    files({op:'delete',path:'new/data.txt'});
+    request('begin');
+    request('cancel');
+    files({op:'delete',path:'folder'});
+    const empty = {path:'empty',size:0};
+    request('begin',empty);
+    request('finish',empty);
+    assert.equal(request('read',{...empty,transfer:''}).data,'');
+    assert.throws(()=>files({op:'move',path:'empty',destination:'new'}));
+    fs.writeFileSync('private','private');
+    fs.symlinkSync(home,join(root,'link'));
+    fs.linkSync('private',join(root,'hard'));
+    for (const path of ['../private','/private','link/private','hard','.hidden','new//file','new/../private']) {
+        assert.throws(()=>request('read',{path,transfer:'',size:7}));
+    }
+    assert.throws(()=>request('begin',{path:'link/fake'}));
+    assert.deepEqual(files({op:'list'}).items.map(i=>i.name),['empty','new']);
+    assert.equal(fs.readFileSync('private','utf8'),'private');
+    const png = Buffer.from('89504e470d0a1a0a','hex');
+    const image = {op:'image',transfer,size:png.length};
+    send(png,image);
+    assert.throws(()=>images(['../private']));
+    assert.equal(images([transfer])[0].mime,'image/png');
+    assert.throws(()=>images([transfer]));
+    send(Buffer.alloc(8),image);
+    assert.throws(()=>images([transfer]));
+    const cli = fileURLToPath(new URL('../docker/pi/files.mjs',import.meta.url));
+    const result = spawnSync(process.execPath,[cli],{input:JSON.stringify({op:'list',path:'../private'})});
+    assert.deepEqual(JSON.parse(result.stdout),{error:'invalid'});
+    console.log('OpenCode file integrity, resume, isolation, image and CLI tests passed');
+} finally {
+    process.chdir(before);
+    fs.rmSync(home,{recursive:true,force:true});
+}
