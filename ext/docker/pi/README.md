@@ -22,6 +22,15 @@ on the next request. Aborting a prompt calls the native session abort route.
 A disconnected client can leave work running for up to 20 minutes. No prompt
 is automatically resubmitted. SIGTERM shuts down the native process group.
 
+### Workspace actions
+
+The running event advertises workspace support. Prompts accept the native
+plan or build agent. Session listings include the creation time in seconds,
+and history groups native text parts by message. The managed gateway can
+rename a session with oc.rename and delete one with oc.delete. Deletion
+includes native child sessions. The adapter checks that the session is
+absent before acknowledging deletion.
+
 ## Single request compatibility
 
 The default entrypoint still accepts one JSON object on stdin until EOF,

@@ -86,13 +86,16 @@ try {
     assert.ok(failed.some(e=>e.code==='balance'));
     const session=failed.find(e=>e.kind==='created').session;
     assert.ok((await run({...request,model:'test/missing'})).some(e=>e.code==='settings'));
-    const success=await run({...request,session,model:'test/local'});
+    const success=await run({...request,session,model:'test/local',agent:'plan'});
     assert.ok(success.some(e=>e.text==='Hello again'));
     const cancelled=await run({...request,session,model:'test/slow'},true);
     assert.ok(cancelled.some(e=>e.code==='cancelled'));
     assert.ok((await run({...request,session,model:'test/local'})).some(e=>e.text==='Hello again'));
     assert.ok((await run({type:'oc.history',session})).some(e=>e.text==='Hello again'));
     assert.ok((await run({type:'oc.list'})).some(e=>e.session===session));
+    assert.ok((await run({type:'oc.history',session})).some(e=>e.role==='user' && e.agent==='plan'));
+    const rename=await run({type:'oc.rename',session,text:'Renamed thread'});
+    assert.ok(rename.some(e=>e.kind==='renamed' && e.session===session && e.title==='Renamed thread'));
     assert.equal(await pid(),first);
     assert.ok(Number.isSafeInteger(first) && first > 1);
     process.kill(first, 'SIGKILL');
@@ -105,6 +108,9 @@ try {
     const rotated = await run({type:'oc.list'});
     assert.ok(rotated.some(e=>e.kind==='runtime' && e.reused===false));
     assert.notEqual(await pid(),second);
+    assert.ok(rotated.some(e=>e.session===session && e.title==='Renamed thread' && e.createdAt>0));
+    assert.ok((await run({type:'oc.delete',session})).some(e=>e.kind==='deleted' && e.session===session));
+    assert.ok(!(await run({type:'oc.list'})).some(e=>e.session===session));
     console.log('Persistent OpenCode billing failure, recovery, cancellation, rotation and history passed');
 } finally {
     service.kill();
