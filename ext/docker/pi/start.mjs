@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
+import { prepare } from './config.mjs';
 import { execute } from './api.mjs';
 
 // One request per disposable container. Only the JSON event stream crosses
@@ -10,22 +11,11 @@ try {
     let input = '';
     for await (const chunk of process.stdin.setEncoding('utf8')) input += chunk;
     const {request, config} = JSON.parse(input);
-    const {allowedModels = [config.model]} = config;
-    delete config.allowedModels;
-    if (!Array.isArray(allowedModels) || !allowedModels.includes(config.model) ||
-        allowedModels.length > 20 || !allowedModels.every(m => typeof m === 'string' && m.includes('/') && m.length <= 200)) throw Error();
-    if (request.model) {
-        if (!allowedModels.includes(request.model)) throw Error();
-        config.model = request.model;
-    }
-    if (request.type === 'oc.list') console.log(JSON.stringify({kind:'models', models:allowedModels}));
-    // There is no approval UI in this client. Disable interactive tools.
-    config.permission = {'*':'deny', read:'allow', glob:'allow', grep:'allow', list:'allow',
-        ...config.permission, question:'deny', external_directory:'deny'};
-    config.share = 'disabled';
-    if (Object.values(config.permission).includes('ask')) throw Error();
+    const {models, options, model} = prepare({request, config});
+    if (request.type === 'oc.list') console.log(JSON.stringify({kind:'models', models}));
+    options.model = model;
     server = spawn('opencode', ['serve', '--hostname', '127.0.0.1', '--port', '4096'], {
-        env: {...process.env, OPENCODE_CONFIG_CONTENT:JSON.stringify(config)}, stdio:'ignore'
+        env: {...process.env, OPENCODE_CONFIG_CONTENT:JSON.stringify(options)}, stdio:'ignore'
     });
     let ready = false;
     for (let i=0; i<240; i++) {
@@ -35,7 +25,7 @@ try {
         await delay(250);
     }
     if (!ready) throw Error();
-    await execute(base, request, config.model, data=>console.log(JSON.stringify(data)));
+    await execute(base, request, model, data=>console.log(JSON.stringify(data)));
     console.log('{"kind":"done"}');
 } catch {
     process.exitCode = 1;
