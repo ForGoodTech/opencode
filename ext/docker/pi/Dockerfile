@@ -4,7 +4,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
     && rm -rf /var/lib/apt/lists/* \
     && npm install --global "opencode-ai@${OPENCODE_VERSION}" \
     && npm cache clean --force
-COPY api.mjs start.mjs /opt/surestinfo/
+LABEL com.surestinfo.opencode.service="1"
+COPY api.mjs start.mjs config.mjs service.mjs client.mjs /opt/surestinfo/
 RUN mkdir -p /home/node/project && chown node:node /home/node/project
 USER node
 WORKDIR /home/node/project

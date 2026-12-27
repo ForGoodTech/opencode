@@ -1,8 +1,20 @@
 // OpenCode v1 sessions and message parts are native to this runtime.
-export async function execute(base, request, model, emit) {
-    async function api(path, body) {
-        const response = await fetch(base + path, body === undefined ? {} : {
-            method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify(body)
+// Pass only fixed categories across the boundary. Provider messages can
+// contain account identifiers, response bodies and credential material.
+function failure(error) {
+    const code = error.data?.statusCode;
+    if (code === 402 && /balance is empty/i.test(error.data?.message || '')) return 'balance';
+    if ([400,401,402,403,404,429].includes(code)) return String(code);
+    if (code >= 500 && code <= 599) return 'upstream';
+    if (error.name === 'ProviderAuthError') return '401';
+    if (error.name === 'MessageAbortedError') return 'cancelled';
+    return 'generation';
+}
+
+export async function execute(base, request, model, emit, {headers, signal} = {}) {
+    async function api(path, body, method = body === undefined ? 'GET' : 'POST') {
+        const response = await fetch(base + path, body === undefined ? {method, headers, signal} : {
+            method, headers:{...headers,'content-type':'application/json'}, body:JSON.stringify(body), signal
         });
         if (!response.ok) throw Error('OpenCode request failed');
         return response.json();
@@ -12,48 +24,84 @@ export async function execute(base, request, model, emit) {
         const chars = Array.from(value);
         for (let i=0; i<chars.length; i+=1800) emit({kind, text:chars.slice(i,i+1800).join('')});
     }
+    function session(kind, value) {
+        emit({kind, session:value.id, title:value.title.slice(0,250), createdAt:Math.floor(value.time.created/1000)});
+    }
+    if (request.type === 'oc.rename' || request.type === 'oc.delete') {
+        if (!signal || !/^ses_[A-Za-z0-9_-]{1,100}$/.test(request.session)) throw Error('session');
+        const path = '/session/'+request.session;
+        if (request.type === 'oc.delete') {
+            // Native removal can log an error and still return true.
+            // Confirm the session is gone before removing its card.
+            if (await api(path, undefined, 'DELETE') !== true) throw Error('delete');
+            const check = await fetch(base+path,{headers,signal});
+            await check.body?.cancel();
+            if (check.status !== 404) throw Error('delete');
+            emit({kind:'deleted',session:request.session});
+            return;
+        }
+        session('renamed', await api(path,{title:request.text.trim()},'PATCH'));
+        return;
+    }
     emit({kind:'model', model});
     if (request.type === 'oc.list') {
         for (const s of await api('/session?roots=true&limit=100')) {
-            if (!s.parentID) emit({kind:'session', session:s.id, title:s.title.slice(0,250)});
+            if (!s.parentID) session('session', s);
         }
         return;
     }
     let id = request.session;
     if (!id && request.type === 'oc.prompt') {
-        const session = await api('/session', {title:request.text.trim().slice(0,72)});
-        id = session.id;
-        emit({kind:'created', session:id, title:session.title});
+        const created = await api('/session', {title:request.text.trim().slice(0,72)});
+        id = created.id;
+        session('created', created);
     }
     const path = '/session/'+encodeURIComponent(id)+'/message';
     if (request.type === 'oc.history') {
         for (const {info, parts} of await api(path+'?limit=100')) {
-            for (const part of parts) {
-                if (part.type !== 'text' || part.synthetic || part.ignored) continue;
-                emit({kind:'message', role:info.role});
-                text('text', part.text);
-            }
+            const content = parts.filter(part=>part.type === 'text' && !part.synthetic && !part.ignored)
+                .map(part=>part.text).join('\n');
+            if (!content) continue;
+            emit({kind:'message', role:info.role, agent:info.agent === 'plan' ? 'plan' : 'build'});
+            text('text', content);
         }
         return;
     }
     if (request.type !== 'oc.prompt') throw Error('Unknown action');
     const controller = new AbortController();
-    const events = await fetch(base+'/event',{signal:controller.signal});
+    const events = await fetch(base+'/event',{headers, signal:signal ? AbortSignal.any([controller.signal, signal]) : controller.signal});
     if (!events.ok) throw Error('Events unavailable');
     const stream = progress(events.body, id, emit, text).catch(()=>{});
+    let stopping;
+    function abort() {
+        stopping = fetch(base+'/session/'+encodeURIComponent(id)+'/abort', {
+            method:'POST', headers, signal:AbortSignal.timeout(5000)
+        }).then(res=>res.ok, ()=>false);
+    }
+    signal?.throwIfAborted();
+    signal?.addEventListener('abort', abort, {once:true});
     try {
         const split = model.indexOf('/');
         const result = await api(path, {
+            agent:request.agent,
             model:{providerID:model.slice(0,split), modelID:model.slice(split+1)},
             parts:[{type:'text',text:request.text}]
         });
-        if (result.info?.error) throw Error('Generation failed');
+        if (result.info?.error) {
+            if (!signal) throw Error('Generation failed');
+            emit({kind:'fault',code:failure(result.info.error)});
+            return;
+        }
         // The HTTP result reconciles missing events and replaces partial text.
         controller.abort();
         await stream;
         emit({kind:'final'});
         text('text',result.parts.filter(p=>p.type==='text' && !p.ignored && !p.synthetic).map(p=>p.text).join('\n'));
-    } finally {controller.abort();}
+    } finally {
+        signal?.removeEventListener('abort', abort);
+        controller.abort();
+        if (stopping && !(await stopping)) throw Error('abort failed');
+    }
 }
 
 async function progress(body, id, emit, text) {
