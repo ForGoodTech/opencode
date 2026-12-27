@@ -31,6 +31,25 @@ rename a session with oc.rename and delete one with oc.delete. Deletion
 includes native child sessions. The adapter checks that the session is
 absent before acknowledging deletion.
 
+### Project Files and prompt images
+
+When the running event includes `files: true`, the gateway can run
+`node /opt/surestinfo/files.mjs` with a single JSON request on stdin.
+The helper uses the runtime user and the project working directory.
+It receives no provider configuration. Files live under `uploads/`.
+Transfers use 512 KiB blocks with SHA-256 digests. The helper excludes
+hidden paths, symbolic links and hard-linked files. Uploads become
+visible only after verification and cannot overwrite an existing name.
+
+Image requests stage raster images in the container's temporary storage.
+A prompt references up to 16 single-use IDs. The adapter consumes the files,
+checks the format and byte limits, and passes native file parts to OpenCode.
+OpenCode can retain the images in its own session database. History reports
+the attachment count without returning the image data.
+
+Run `node examples/files.test.mjs` and `node examples/service.test.mjs`
+from `ext` on Linux. The service test uses the pinned CLI and a local provider.
+
 ## Single request compatibility
 
 The default entrypoint still accepts one JSON object on stdin until EOF,
