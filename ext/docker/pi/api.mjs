@@ -1,3 +1,4 @@
+import {images} from './files.mjs';
 // OpenCode v1 sessions and message parts are native to this runtime.
 // Pass only fixed categories across the boundary. Provider messages can
 // contain account identifiers, response bodies and credential material.
@@ -50,6 +51,9 @@ export async function execute(base, request, model, emit, {headers, signal} = {}
         }
         return;
     }
+    let attachments;
+    try { attachments = images(request.images); }
+    catch { return emit({kind:'fault',code:'attachment'}); }
     let id = request.session;
     if (!id && request.type === 'oc.prompt') {
         const created = await api('/session', {title:request.text.trim().slice(0,72)});
@@ -61,9 +65,11 @@ export async function execute(base, request, model, emit, {headers, signal} = {}
         for (const {info, parts} of await api(path+'?limit=100')) {
             const content = parts.filter(part=>part.type === 'text' && !part.synthetic && !part.ignored)
                 .map(part=>part.text).join('\n');
-            if (!content) continue;
-            emit({kind:'message', role:info.role, agent:info.agent === 'plan' ? 'plan' : 'build'});
+            const attachments = info.role==='user' ? parts.filter(part=>part.type==='file' && part.mime?.startsWith('image/')).length : 0;
+            if (!content && !attachments) continue;
+            emit({kind:'message', role:info.role, agent:info.agent === 'plan' ? 'plan' : 'build',attachments});
             text('text', content);
+            if (attachments) text('text','\n\n['+attachments+' image attachment(s) in OpenCode history]');
         }
         return;
     }
@@ -85,7 +91,7 @@ export async function execute(base, request, model, emit, {headers, signal} = {}
         const result = await api(path, {
             agent:request.agent,
             model:{providerID:model.slice(0,split), modelID:model.slice(split+1)},
-            parts:[{type:'text',text:request.text}]
+            parts:[{type:'text',text:request.text},...attachments]
         });
         if (result.info?.error) {
             if (!signal) throw Error('Generation failed');

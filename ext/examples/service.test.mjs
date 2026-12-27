@@ -16,11 +16,14 @@ const env = {PATH:process.env.PATH,HOME:home,TMPDIR:home,OPENCODE_DISABLE_AUTOUP
 const start = name=>spawn(process.execPath, [fileURLToPath(new URL('../docker/pi/'+name+'.mjs',import.meta.url))],
     {env, cwd:home, stdio:['pipe','pipe','inherit']});
 let count = 0;
+let received = false;
+const pixel = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
 const mock = createServer(async (req,res)=>{
     let input='';
     for await (const chunk of req) input+=chunk;
     const {model} = JSON.parse(input);
     count++;
+    if (input.includes(pixel)) received = true;
     if (model==='empty') {
         res.writeHead(402,{'Content-Type':'application/json'});
         return res.end(JSON.stringify({error:{message:'Your balance is empty. private-fixture'}}));
@@ -41,7 +44,7 @@ const config = {
     allowedModels:['test/local','test/empty','test/slow'],
     provider:{test:{npm:'@ai-sdk/openai-compatible',name:'Mock',
         options:{baseURL:'http://127.0.0.1:'+mock.address().port+'/v1',apiKey:'fixture'},
-        models:{local:{name:'Local'},empty:{name:'Empty'},slow:{name:'Slow'}}}}
+        models:{local:{name:'Local',attachment:true,modalities:{input:['text','image'],output:['text']}},empty:{name:'Empty'},slow:{name:'Slow'}}}}
 };
 // Record the process identity across requests and simulate a server failure.
 const binary = process.env.PATH.split(':').map(dir=>join(dir,'opencode')).find(existsSync);
@@ -80,6 +83,7 @@ try {
     const list=await run({type:'oc.list'});
     assert.deepEqual(list.find(e=>e.kind==='models').models,config.allowedModels);
     assert.equal(count,0);
+    assert.equal(list.find(e=>e.kind==='runtime').files,true);
     const first = await pid();
     const request={type:'oc.prompt',text:'hello',model:'test/empty'};
     const failed=await run(request);
@@ -94,6 +98,17 @@ try {
     assert.ok((await run({type:'oc.history',session})).some(e=>e.text==='Hello again'));
     assert.ok((await run({type:'oc.list'})).some(e=>e.session===session));
     assert.ok((await run({type:'oc.history',session})).some(e=>e.role==='user' && e.agent==='plan'));
+    const {mkdir} = await import('node:fs/promises');
+    const token = 'a'.repeat(32);
+    await mkdir(join(home,'si-images'));
+    await writeFile(join(home,'si-images',token),Buffer.from(pixel,'base64'));
+    const picture = await run({type:'oc.prompt',session,text:'Describe',images:[token]});
+    assert.ok(picture.some(e=>e.text==='Hello again'));
+    assert.ok(received,'provider did not receive image');
+    assert.ok(!existsSync(join(home,'si-images',token)));
+    const history = await run({type:'oc.history',session});
+    assert.ok(history.some(e=>e.attachments===1));
+    assert.ok(!JSON.stringify(history).includes(pixel));
     const rename=await run({type:'oc.rename',session,text:'Renamed thread'});
     assert.ok(rename.some(e=>e.kind==='renamed' && e.session===session && e.title==='Renamed thread'));
     assert.equal(await pid(),first);

@@ -72,7 +72,7 @@ async function serve(line, emit, signal) {
         stage = 'startup';
         const reused = await ready(options, signal);
         signal.throwIfAborted();
-        emit({kind:'runtime', state:'running', reused, workspace:true});
+        emit({kind:'runtime', state:'running', reused, workspace:true, files:true});
         if (input.request.type === 'oc.list') emit({kind:'models', models});
         stage = 'request';
         await execute(base, input.request, model, emit, {headers, signal});
