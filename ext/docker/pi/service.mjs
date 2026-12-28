@@ -11,6 +11,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { execute } from './api.mjs';
 import {Refusal} from './team-store.mjs';
 import {team} from './team.mjs';
+import {images} from './image.mjs';
 import {media} from './media.mjs';
 import {capturePresentation,presentationFile} from './presentation.mjs';
 import { prepare } from './config.mjs';
@@ -123,10 +124,15 @@ async function serve(line, emit, signal) {
         if (platform) {
             options.instructions = [...(options.instructions||[]),fileURLToPath(new URL('./runtime.md',import.meta.url))];
             if (writes && options.permission.edit===undefined && !options.agent?.build?.permission) {
+                options.plugin = [...(options.plugin||[]),new URL('./scoped.mjs',import.meta.url).href];
                 options.agent = {...options.agent,build:{...options.agent?.build,permission:{
+                    // 1.2.27 filters GPT's apply_patch separately from write/edit.
+                    // The patch tool then checks every changed path against edit.
+                    ...(options.permission.apply_patch===undefined ? {apply_patch:'allow'} : {}),
                     edit:{'*':'deny','app-surface/*':'allow',[process.cwd().slice(1)+'/app-surface/*']:'allow',
                         [presentationFile]:'allow',[process.cwd().slice(1)+'/'+presentationFile]:'allow'}
                 }}};
+                pictures?.configure(options,input.request,signal);
             }
         }
         // Session rules reject execution. The native agent rules additionally
@@ -165,11 +171,13 @@ async function serve(line, emit, signal) {
         const code = signal.aborted ? 'cancelled' : stage;
         emit({kind:'fault', code});
     } finally {
+        pictures?.reset();
         busy = false;
     }
 }
 
 process.umask(0o077);
+const pictures = writes && process.env.SURESTINFO_IMAGES==='1' ? await images() : null;
 const shutdown = platform ? media() : null;
 const listener = createServer(socket=>{
     socket.on('error', ()=>{});

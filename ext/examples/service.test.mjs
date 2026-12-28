@@ -11,20 +11,25 @@ import {fileURLToPath} from 'node:url';
 import {setTimeout as delay} from 'node:timers/promises';
 
 const home = await mkdtemp(join(tmpdir(),'si-test-'));
-const env = {SURESTINFO_PLATFORM:'1',SURESTINFO_APP_WRITES:'1',PATH:process.env.PATH,HOME:home,TMPDIR:home,OPENCODE_DISABLE_AUTOUPDATE:'true',
+const env = {SURESTINFO_IMAGES:'1',SURESTINFO_PLATFORM:'1',SURESTINFO_APP_WRITES:'1',PATH:process.env.PATH,HOME:home,TMPDIR:home,OPENCODE_DISABLE_AUTOUPDATE:'true',
     OPENCODE_DISABLE_MODELS_FETCH:'true',OPENCODE_DISABLE_DEFAULT_PLUGINS:'true'};
-const start = name=>spawn(process.execPath, [fileURLToPath(new URL('../docker/pi/'+name+'.mjs',import.meta.url))],
+const start = name=>spawn(process.execPath, [...(name==='service'?['--import',join(home,'fixture.mjs')]:[]),fileURLToPath(new URL('../docker/pi/'+name+'.mjs',import.meta.url))],
     {env, cwd:home, stdio:['pipe','pipe','inherit']});
 let count = 0;
 let received = false;
 let teamTools;
 let published=false;
+let generated=false;
+let plan;
+const card='Generate a photo realistic happy new year card. Present it to the app surface for me to copy.';
+const patches=new Set();
 const pixel = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
 const mock = createServer(async (req,res)=>{
     let input='';
     for await (const chunk of req) input+=chunk;
     const {model,tools} = JSON.parse(input);
     if (input.includes('Perform only this Team member')) teamTools = tools || [];
+    if (input.includes('Check plan tools')) plan=tools.map(t=>t.function.name);
     count++;
     if (input.includes(pixel)) received = true;
     if (model==='empty') {
@@ -39,6 +44,23 @@ const mock = createServer(async (req,res)=>{
         frames=[[{role:'assistant',tool_calls:[{index:0,id:'app',type:'function',function:{
             name:'write',arguments:JSON.stringify(args)}}]},null],[{},'tool_calls']];
     }
+    if (input.includes(card)) {
+        if (!generated && tools?.some(t=>t.function.name==='surestinfo_generate_image')) {
+            generated=true;
+            frames=[[{role:'assistant',tool_calls:[{index:0,id:'card',type:'function',function:{
+                name:'surestinfo_generate_image',arguments:JSON.stringify({prompt:card,present:true})}}]},null],[{},'tool_calls']];
+        }
+    } else if (model==='gpt-6.3-astra') {
+        const path=input.includes('Test move') ? 'move' : input.includes('Test outside') ? 'outside.txt' : 'app-surface/gpt.txt';
+        if (!patches.has(path) && tools?.some(t=>t.function.name==='apply_patch')) {
+            patches.add(path);
+            const patchText=path==='move'
+                ? '*** Begin Patch\n*** Update File: app-surface/gpt.txt\n*** Move to: outside.txt\n@@\n-patched\n+changed\n*** End Patch'
+                : '*** Begin Patch\n*** Add File: '+path+'\n+patched\n*** End Patch';
+            frames=[[{role:'assistant',tool_calls:[{index:0,id:'patch',type:'function',function:{
+                name:'apply_patch',arguments:JSON.stringify({patchText})}}]},null],[{},'tool_calls']];
+        }
+    }
     for (const [delta,finish_reason] of frames) {
         await delay(150);
         res.write('data: '+JSON.stringify({id:'test',model,created:1234,
@@ -51,10 +73,10 @@ mock.listen(0,'127.0.0.1');
 await once(mock,'listening');
 const config = {
     model:'test/local',small_model:'test/local',enabled_providers:['test'],
-    allowedModels:['test/local','test/empty','test/slow'],
-    provider:{test:{npm:'@ai-sdk/openai-compatible',name:'Mock',
+    allowedModels:['test/local','test/gpt-6.3-astra','test/empty','test/slow'],
+    provider:{opencode:{options:{apiKey:'fixture',baseURL:'https://opencode.ai/inference/openai/v1'}},test:{npm:'@ai-sdk/openai-compatible',name:'Mock',
         options:{baseURL:'http://127.0.0.1:'+mock.address().port+'/v1',apiKey:'fixture'},
-        models:{local:{name:'Local',attachment:true,modalities:{input:['text','image'],output:['text']}},empty:{name:'Empty'},slow:{name:'Slow'}}}}
+        models:{'gpt-6.3-astra':{name:'GPT fixture'},local:{name:'Local',attachment:true,modalities:{input:['text','image'],output:['text']}},empty:{name:'Empty'},slow:{name:'Slow'}}}}
 };
 // Record the process identity across requests and simulate a server failure.
 const binary = process.env.PATH.split(':').map(dir=>join(dir,'opencode')).find(existsSync);
@@ -66,6 +88,15 @@ exec "$BINARY" "$@"
 env.PATH = home+':'+env.PATH;
 env.BINARY = binary;
 const pid = async ()=>Number(await readFile(join(home,'pid'),'utf8'));
+await writeFile(join(home,'fixture.mjs'),`
+const local=globalThis.fetch;
+globalThis.fetch=(url,opts)=>{
+    if (String(url).startsWith('http://127.0.0.1:')) return local(url,opts);
+    if (url!=='https://opencode.ai/inference/openai/v1/images/generations' ||
+        opts.headers.Authorization!=='Bearer fixture' || JSON.parse(opts.body).prompt!==${JSON.stringify(card)}) throw Error();
+    return Response.json({data:[{b64_json:'${pixel}'}]});
+};
+`);
 const service = start('service');
 async function run(request, cancel=false) {
     const client = start('client');
@@ -119,6 +150,22 @@ try {
     assert.ok(published,'Build should expose the scoped write tool');
     assert.equal(await readFile(join(home,'app-surface/index.html'),'utf8'),'<button>Sample</button>');
     await run({type:'oc.delete',session:app.find(e=>e.kind==='created').session});
+    for (const text of ['Test GPT editor','Test outside','Test move']) {
+        const result=await run({type:'oc.prompt',text,agent:'build',model:'test/gpt-6.3-astra'});
+        await run({type:'oc.delete',session:result.find(e=>e.kind==='created').session});
+    }
+    assert.equal(patches.size,3);
+    assert.equal((await readFile(join(home,'app-surface/gpt.txt'),'utf8')).trim(),'patched');
+    assert.ok(!existsSync(join(home,'outside.txt')));
+    const review=await run({type:'oc.prompt',text:'Check plan tools',agent:'plan',model:'test/local'});
+    assert.ok(!plan.some(name=>['write','edit','bash','apply_patch','surestinfo_generate_image'].includes(name)));
+    await run({type:'oc.delete',session:review.find(e=>e.kind==='created').session});
+    const image=await run({type:'oc.prompt',text:card,agent:'build',model:'test/gpt-6.3-astra'});
+    assert.ok(generated,'Build should offer image generation');
+    const {entry}=JSON.parse(await readFile(join(home,'app-surface/manifest.json'),'utf8'));
+    assert.match(await readFile(join(home,'app-surface',entry),'utf8'),/data:image\/jpeg;base64,/);
+    assert.ok((await readFile(join(home,'uploads',entry.replace('.html','.jpg')))).length>0);
+    await run({type:'oc.delete',session:image.find(e=>e.kind==='created').session});
     const failed=await run(request);
     assert.ok(failed.some(e=>e.code==='balance'));
     const session=failed.find(e=>e.kind==='created').session;
@@ -156,7 +203,7 @@ try {
     assert.ok(rename.some(e=>e.kind==='renamed' && e.session===session && e.title==='Renamed thread'));
     assert.equal(await pid(),first);
     assert.ok(Number.isSafeInteger(first) && first > 1);
-    process.kill(first, 'SIGKILL');
+    process.kill(-first, 'SIGKILL'); // Include the npm launcher and its native child.
     await delay(200);
     const restored = await run({type:'oc.list'});
     assert.ok(restored.some(e=>e.session===session));

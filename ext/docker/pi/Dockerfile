@@ -6,7 +6,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
     && mkdir -p /opt/google/chrome && ln -s /usr/bin/chromium /opt/google/chrome/chrome \
     && npm cache clean --force
 LABEL com.surestinfo.opencode.service="1"
-COPY --chmod=0644 platform.mjs media.mjs surface.mjs present.mjs presentation.mjs runtime.md team.mjs team-store.mjs api.mjs files.mjs start.mjs config.mjs service.mjs client.mjs /opt/surestinfo/
+COPY --chmod=0644 scoped.mjs image.mjs platform.mjs media.mjs surface.mjs present.mjs presentation.mjs runtime.md team.mjs team-store.mjs api.mjs files.mjs start.mjs config.mjs service.mjs client.mjs /opt/surestinfo/
 # Some builders also apply COPY --chmod to the destination directory.
 RUN chmod 0755 /opt/surestinfo /opt/surestinfo/present.mjs \
     && ln -s /opt/surestinfo/present.mjs /usr/local/bin/surestinfo-present \

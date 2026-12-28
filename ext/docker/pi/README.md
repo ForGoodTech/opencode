@@ -48,6 +48,20 @@ or syncing replays both streams. Build can write app files if the gateway
 enables `SURESTINFO_APP_WRITES=1` and operator permissions permit it. The
 Plan and report agents receive no new write permissions.
 
+Scoped Build exposes the 1.2.27 patch editor to GPT models, subject to the
+same edit rules. The local guard rejects compound rename operations because
+that release checks only their source against the edit path rules.
+
+With scoped writes, the gateway can set `SURESTINFO_IMAGES=1` to add the
+`surestinfo_generate_image` tool. This uses the configured Console provider at
+the exact Console OpenAI endpoint and bills its key. The per-project MCP
+server accepts one generation attempt during an active Build turn. It sends
+the image description to gpt-image-2.5-sunburst and saves a normalized JPEG
+in uploads. With present enabled it publishes a self-contained image shell
+and atomically replaces the current app manifest. No image URL, provider
+response body or credential is returned to the model. The viewer handles
+copy and download outside the sandbox. Check rendered revisions separately.
+
 The service owns a private X display and PulseAudio sink. A recording requested
 for both tracks uses one FFmpeg input and playback clock. A single-track
 change leaves the other track running. Senders stop 15 seconds after the
