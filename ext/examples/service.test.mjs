@@ -11,13 +11,14 @@ import {fileURLToPath} from 'node:url';
 import {setTimeout as delay} from 'node:timers/promises';
 
 const home = await mkdtemp(join(tmpdir(),'si-test-'));
-const env = {PATH:process.env.PATH,HOME:home,TMPDIR:home,OPENCODE_DISABLE_AUTOUPDATE:'true',
+const env = {SURESTINFO_PLATFORM:'1',SURESTINFO_APP_WRITES:'1',PATH:process.env.PATH,HOME:home,TMPDIR:home,OPENCODE_DISABLE_AUTOUPDATE:'true',
     OPENCODE_DISABLE_MODELS_FETCH:'true',OPENCODE_DISABLE_DEFAULT_PLUGINS:'true'};
 const start = name=>spawn(process.execPath, [fileURLToPath(new URL('../docker/pi/'+name+'.mjs',import.meta.url))],
     {env, cwd:home, stdio:['pipe','pipe','inherit']});
 let count = 0;
 let received = false;
 let teamTools;
+let published=false;
 const pixel = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
 const mock = createServer(async (req,res)=>{
     let input='';
@@ -31,7 +32,14 @@ const mock = createServer(async (req,res)=>{
         return res.end(JSON.stringify({error:{message:'Your balance is empty. private-fixture'}}));
     }
     res.writeHead(200,{'Content-Type':'text/event-stream'});
-    for (const [delta,finish_reason] of [[{role:'assistant',content:'Hello'},null],[{content:' again'},null],[{},'stop']]) {
+    let frames=[[{role:'assistant',content:'Hello'},null],[{content:' again'},null],[{},'stop']];
+    if (!published && input.includes('Build the viewer sample') && tools?.some(t=>t.function.name==='write')) {
+        published=true;
+        const args={filePath:join(home,'app-surface/index.html'),content:'<button>Sample</button>'};
+        frames=[[{role:'assistant',tool_calls:[{index:0,id:'app',type:'function',function:{
+            name:'write',arguments:JSON.stringify(args)}}]},null],[{},'tool_calls']];
+    }
+    for (const [delta,finish_reason] of frames) {
         await delay(150);
         res.write('data: '+JSON.stringify({id:'test',model,created:1234,
             object:'chat.completion.chunk',choices:[{index:0,delta,finish_reason}]})+'\n\n');
@@ -86,6 +94,7 @@ try {
     assert.deepEqual(list.find(e=>e.kind==='models').models,config.allowedModels);
     assert.equal(count,0);
     assert.equal(list.find(e=>e.kind==='runtime').files,true);
+    assert.equal(list.find(e=>e.kind==='runtime').platform,true);
     const first = await pid();
     const request={type:'oc.prompt',text:'hello',model:'test/empty'};
     async function action(action,fields={}) {
@@ -106,6 +115,10 @@ try {
     assert.equal(await readFile(join(home,'team/workspaces/author/result.md'),'utf8'),'Hello again');
     assert.ok(!(await run({type:'oc.list'})).some(e=>e.kind==='session'));
     assert.equal((await action('delete',{version:saved.version})).version,'empty');
+    const app=await run({type:'oc.prompt',text:'Build the viewer sample',agent:'build',model:'test/local'});
+    assert.ok(published,'Build should expose the scoped write tool');
+    assert.equal(await readFile(join(home,'app-surface/index.html'),'utf8'),'<button>Sample</button>');
+    await run({type:'oc.delete',session:app.find(e=>e.kind==='created').session});
     const failed=await run(request);
     assert.ok(failed.some(e=>e.code==='balance'));
     const session=failed.find(e=>e.kind==='created').session;

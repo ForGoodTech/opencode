@@ -1,3 +1,4 @@
+import {fileURLToPath} from 'node:url';
 import { tmpdir } from 'node:os';
 // One authenticated native server per project container. Docker exec is the
 // only ingress. No ports or configuration files are exposed to the host.
@@ -10,8 +11,12 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { execute } from './api.mjs';
 import {Refusal} from './team-store.mjs';
 import {team} from './team.mjs';
+import {media} from './media.mjs';
 import { prepare } from './config.mjs';
 
+const platform = process.env.SURESTINFO_PLATFORM==='1';
+const connections = platform && process.env.SURESTINFO_CONNECTIONS==='1';
+const writes = platform && process.env.SURESTINFO_APP_WRITES==='1';
 const base = 'http://127.0.0.1:4096';
 let headers;
 let server;
@@ -114,6 +119,14 @@ async function serve(line, emit, signal) {
     try {
         const input = JSON.parse(line);
         const {model, models, options} = prepare(input);
+        if (platform) {
+            options.instructions = [...(options.instructions||[]),fileURLToPath(new URL('./runtime.md',import.meta.url))];
+            if (writes && options.permission.edit===undefined && !options.agent?.build?.permission) {
+                options.agent = {...options.agent,build:{...options.agent?.build,permission:{
+                    edit:{'*':'deny','app-surface/*':'allow',[process.cwd().slice(1)+'/app-surface/*']:'allow'}
+                }}};
+            }
+        }
         // Session rules reject execution. The native agent rules additionally
         // remove tools from the model request, even when chat allows them.
         options.agent = {...options.agent,'surestinfo-team':{
@@ -129,7 +142,7 @@ async function serve(line, emit, signal) {
         stage = 'startup';
         const reused = await ready(options, signal);
         signal.throwIfAborted();
-        emit({kind:'runtime', state:'running', reused, workspace:true, files:true, team:true});
+        emit({kind:'runtime', state:'running', reused, workspace:true, files:true, team:true, platform, connections, writes});
         if (input.request.type === 'oc.list') emit({kind:'models', models});
         stage = 'request';
         await execute(base, input.request, model, frame=>{
@@ -147,6 +160,7 @@ async function serve(line, emit, signal) {
 }
 
 process.umask(0o077);
+const shutdown = platform ? media() : null;
 const listener = createServer(socket=>{
     socket.on('error', ()=>{});
     const emit = obj=>{
@@ -154,6 +168,7 @@ const listener = createServer(socket=>{
     };
     const controller = new AbortController();
     const lines = createInterface({input:socket});
+    lines.on('error',()=>socket.destroy());
     lines.once('line', line=>{
         const timer = setTimeout(()=>controller.abort(), 20*60*1000);
         lines.on('line', next=>{ if (next === 'cancel') controller.abort(); });
@@ -168,6 +183,7 @@ process.once('SIGTERM', async ()=>{
     clearInterval(clock);
     coordinator.stop();
     listener.close();
+    await shutdown?.();
     await stop();
     process.exit(0);
 });

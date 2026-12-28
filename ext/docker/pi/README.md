@@ -31,6 +31,34 @@ rename a session with oc.rename and delete one with oc.delete. Deletion
 includes native child sessions. The adapter checks that the session is
 absent before acknowledging deletion.
 
+### Platform subscription
+
+Persistent gateways set `SURESTINFO_PLATFORM=1` to advertise app and media
+support. After the initial list, docker exec runs `platform.mjs PROJECT` for
+the connected viewer. The private stream expires after 90 seconds without
+a gateway heartbeat. Losing it leaves the project service running.
+
+The mirror validates UTF-8 text below `app-surface/`, reads each path
+through pinned directory descriptors, and sends independent SHA-256 shell
+and state revisions. Invalid files produce a status message. Reconnecting
+or syncing replays both streams. Build can write app files if the gateway
+enables `SURESTINFO_APP_WRITES=1` and operator permissions permit it. The
+Plan and report agents receive no new write permissions.
+
+The service owns a private X display, PulseAudio sink and one FFmpeg sender
+per track. The senders stop 15 seconds after the last viewer disconnects.
+Reconnecting resumes the selected sources while the service is alive.
+Use `surestinfo-present status`, `surestinfo-present video desktop`,
+`surestinfo-present video idle`, `surestinfo-present audio monitor` or
+`surestinfo-present video loop uploads/sample.mp4`. Audio loops use the same
+syntax with `audio`. The viewer receives H.264 and Opus via the authenticated
+gateway. Runtime source status alone cannot confirm playback.
+
+When the gateway mounts a connection socket and helper programs read-only
+at `/run/surestinfo-connections`, use `surestinfo-connection list` from the
+project. Project tool grants are separate from provider authentication.
+The gateway retains the vault and SSH private keys.
+
 ### Team
 
 The persistent service advertises `team: true` on its running event. The

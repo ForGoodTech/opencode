@@ -17,6 +17,8 @@ submodule and owns the WebRTC gateway, operator configuration and browser UI.
   history with the real OpenCode CLI and a local inference fixture.
 - examples/service.test.mjs checks the persistent service, cancellation, billing
   error handling, process recovery and provider configuration changes.
+- examples/surface.test.mjs tests app mirroring and filesystem limits.
+- examples/media.test.mjs uses an isolated X display, PulseAudio and FFmpeg.
 - examples/team.test.mjs checks roster ownership, scheduling, cancellation and recovery.
 - opencode-upgrade/check.mjs checks the release pins, API routes and events.
 
@@ -31,6 +33,9 @@ node opencode-upgrade/check.mjs
 node examples/smoke.test.mjs
 node examples/service.test.mjs
 node examples/team.test.mjs
+node examples/files.test.mjs
+node examples/surface.test.mjs
+node examples/media.test.mjs
 ```
 
 For an upgrade, create a new branch at the desired upstream release tag,
