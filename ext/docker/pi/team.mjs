@@ -1,0 +1,191 @@
+import {randomUUID} from 'node:crypto';
+import {store,roster,Refusal,requireValue} from './team-store.mjs';
+
+const active = job=>['queued','running'].includes(job?.status);
+const enabled = member=>member.state==='enabled';
+const job = member=>({memberId:member.id,memberName:member.name,runId:randomUUID(),status:'queued'});
+const empty = ()=>({version:'empty',roster:{masterSpecification:'',teamMembers:[]},manualRun:null,
+    paused:true,schedules:[],last:[],report:{latestExists:false,latestReport:'',history:[]}});
+
+// One coordinator per persistent project container. A restart never replays
+// unfinished work or grants permission to resume a billable schedule.
+export function team(root, ask, idle, now = ()=>Math.floor(Date.now()/1000)) {
+    const disk = store(root);
+    let state;
+    let current;
+    let manual;
+    let recurring;
+    function load() {
+        if (state) return;
+        const saved = disk.load();
+        if (!saved) {state=empty();return;}
+        saved.paused = true;
+        for (const item of [...saved.last,...(saved.manualRun?.jobs||[]),...saved.schedules.map(s=>s.last)]) {
+            if (active(item)) Object.assign(item,{status:'interrupted',endedAt:now()});
+        }
+        disk.persist(saved);
+        state = saved;
+    }
+    function status(project) {
+        const members = state.roster.teamMembers.map(member=>{
+            const schedule = state.schedules.find(s=>s.id===member.id);
+            return {id:member.id,name:member.name,desiredState:member.state,execution:member.execution,
+                registered:!!schedule,schedulerRunning:!!recurring,nextRunAt:schedule?.next,
+                lastRun:state.last.find(item=>item.memberId===member.id),
+                lastScheduledRun:schedule?.last||null};
+        });
+        return {project,members,services:[],control:{paused:state.paused},manualRun:state.manualRun,
+            teamExists:state.version!=='empty',schedulerRunning:!!recurring || !state.schedules.length};
+    }
+    function pending() {return state.manualRun?.jobs.some(active);}
+    async function run(item,config,signal) {
+        const member = state.roster.teamMembers.find(m=>m.id===item.memberId);
+        const controller = new AbortController();
+        current = controller;
+        const timer = setTimeout(()=>controller.abort('timeout'),member.execution.timeoutSeconds*1000);
+        try {
+            state.last = [item,...state.last.filter(j=>j.memberId!==member.id)];
+            Object.assign(item,{status:'running',startedAt:now()});
+            disk.persist(state);
+            const prior = state.last.filter(j=>j!==item && j.status==='completed')
+                .map(j=>({member:j.memberName,result:j.summary.slice(0,1000)}));
+            const prompt = ['Perform only this Team member’s task. Return the deliverable in Markdown.',
+                'The runtime saves your response. If inputs are missing, begin with BLOCKED: and explain.',
+                state.roster.masterSpecification,member.name,member.role,member.subSpecification,
+                member.agentsMdSpecific,member.humanNotes,'Prior results for context: '+JSON.stringify(prior)].join('\n\n');
+            const combined = signal ? AbortSignal.any([signal,controller.signal]) : controller.signal;
+            const text = await ask(config,prompt,combined);
+            combined.throwIfAborted();
+            requireValue(text.trim(),'The model returned an empty result.');
+            const blocked = /^BLOCKED:/i.test(text.trim());
+            if (!blocked) disk.output(member,text);
+            Object.assign(item,{status:blocked?'blocked':'completed',summary:text.slice(0,4000),
+                outputs:blocked?[]:[member.workspacePath+'/result.md']});
+        } catch(error) {
+            item.status = controller.signal.reason==='timeout' ? 'timed_out' :
+                controller.signal.aborted || signal?.aborted ? 'cancelled' : 'failed';
+            item.summary = error instanceof Refusal ? error.message : 'Team run '+item.status.replace('_',' ')+'.';
+        } finally {
+            clearTimeout(timer);
+            item.endedAt = now();
+            current = undefined;
+            disk.persist(state);
+        }
+        return item;
+    }
+    async function tick() {
+        if (!state || current || !idle()) return;
+        const queued = state.manualRun?.jobs.find(j=>j.status==='queued');
+        if (queued && manual) return run(queued,manual);
+        if (state.paused || !recurring) return;
+        const next = state.schedules.filter(s=>s.next<=now()).sort((a,b)=>a.next-b.next)[0];
+        if (!next) return;
+        const member = state.roster.teamMembers.find(m=>m.id===next.id);
+        next.last = job(member);
+        await run(next.last,recurring);
+        next.next = now()+next.interval;
+        if (next.last.status==='failed' || next.last.status==='timed_out') state.paused = true;
+        disk.persist(state);
+    }
+    function pause() {
+        state.paused = true;
+        current?.abort();
+        for (const item of state.manualRun?.jobs||[]) {
+            if (item.status==='queued') Object.assign(item,{status:'cancelled',endedAt:now()});
+        }
+    }
+    function report() {
+        if (state.version==='empty') return {reportSaved:false,reason:'team_not_saved'};
+        const results = state.last.filter(j=>!active(j));
+        if (!results.length) return {reportSaved:false,reason:'no_agent_results'};
+        const markdown = results.map(j=>'## '+j.memberName+' — '+j.status+'\n\n'+(j.summary||'')).join('\n\n').trim();
+        const date = new Date().toISOString();
+        const saved = state.report;
+        const changed = saved.latestReport!==markdown;
+        if (changed) {
+            disk.report(markdown);
+            saved.history.unshift({title:'Team results',createdAt:date});
+            saved.history = saved.history.slice(0,20);
+            Object.assign(saved,{latestExists:true,latestReport:markdown,updatedAt:date});
+        }
+        Object.assign(saved,{sourceOutputCount:results.filter(j=>j.outputs?.length).length,checkedAt:date});
+        disk.persist(state);
+        return {reportSaved:true,reportMarkdown:markdown,reportChanged:changed,checkedAt:date};
+    }
+    async function handle(request,config,signal) {
+        load();
+        const {action,project,text,version,jobId} = request;
+        if (action==='load') return {data:state.roster,version:state.version};
+        if (action==='meta') return {data:{version:state.version}};
+        if (action==='status') return {data:status(project)};
+        if (action==='results') return {data:{...state.report,project}};
+        if (action==='pause') {
+            pause();
+            if (state.version!=='empty') disk.persist(state);
+            return {data:status(project)};
+        }
+        requireValue(!current && !pending(),'Pause work and wait for active agents to finish first.');
+        if (action==='form') {
+            const content = await ask(config,'Propose a Team for this specification. Return only a JSON object with teamMembers, an array of 1–8 objects with name, unique workspaceName, role, subSpecification, periodicity and state "draft". No timers or publishing.\n'+text,signal);
+            // Model proposals are untrusted drafts. Discard IDs, execution
+            // settings and any extra instructions outside the requested fields.
+            let proposal;
+            try { proposal = JSON.parse(content.trim().replace(/^```(?:json)?\s*|\s*```$/gi,'')); }
+            catch { throw new Refusal('The model did not return a JSON Team. Try again or add agents manually.'); }
+            requireValue(Array.isArray(proposal?.teamMembers) && proposal.teamMembers.length>0 &&
+                proposal.teamMembers.length<=8,'Expected a proposal with 1–8 agents.');
+            const teamMembers = proposal.teamMembers.map(({name,workspaceName,role,subSpecification,periodicity})=>({
+                name,workspaceName:workspaceName||name,role,subSpecification,periodicity,id:randomUUID(),state:'draft'}));
+            return {content:JSON.stringify(roster({masterSpecification:text,teamMembers}))};
+        }
+        requireValue(version===state.version,'Saved Team changed. Reload before applying changes.');
+        if (action==='save') {
+            const next = {...empty(),version:randomUUID(),roster:roster(JSON.parse(text))};
+            const previous = state.version==='empty' ? null : state;
+            // A roster edit invalidates all previous execution grants.
+            next.last = state.last.filter(j=>next.roster.teamMembers.some(m=>m.id===j.memberId &&
+                state.roster.teamMembers.some(old=>old.id===m.id && old.workspacePath===m.workspacePath)));
+            next.report = state.report;
+            disk.save(next,previous);
+            state = next;
+            manual = recurring = undefined;
+            return {data:{version:state.version},version:state.version};
+        }
+        if (action==='delete') {
+            if (state.version!=='empty') disk.remove();
+            state = empty();
+            manual = recurring = undefined;
+            return {data:{removed:['team']},version:state.version};
+        }
+        if (action==='report') return {content:JSON.stringify(report())};
+        requireValue(state.roster.masterSpecification.trim(),'Save a master specification first.');
+        if (action==='test') {
+            const member = state.roster.teamMembers.find(m=>m.id===text);
+            requireValue(member,'Choose a saved agent.');
+            return {data:await run(job(member),config,signal)};
+        }
+        const members = state.roster.teamMembers.filter(enabled);
+        requireValue(members.length,'Save an enabled agent first.');
+        if (action==='run-team') {
+            requireValue(jobId && jobId!==state.manualRun?.id,'This run was already submitted.');
+            const run = {id:jobId,jobs:members.map(job)};
+            disk.persist({...state,manualRun:run});
+            state.manualRun = run;
+            manual = config;
+        } else if (action==='start' || action==='resume') {
+            let schedules = state.schedules;
+            if (action==='start') {
+                schedules = members.filter(m=>m.execution.intervalSeconds).map(m=>({
+                    id:m.id,interval:m.execution.intervalSeconds,next:now()+m.execution.intervalSeconds}));
+                requireValue(schedules.length,'Save a repeat interval on an enabled agent first.');
+            }
+            requireValue(schedules.length,'Apply schedules first.');
+            const updated = {...state,paused:false,schedules:schedules.map(s=>({...s,next:now()+s.interval}))};
+            disk.persist(updated);
+            state = updated;
+            recurring = config;
+        } else throw new Refusal('Unknown Team action.');
+        return {data:status(project)};
+    }
+    return {handle,tick,get running(){return !!current;},stop(){if (state) pause();}};
+}

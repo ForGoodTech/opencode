@@ -17,6 +17,7 @@ submodule and owns the WebRTC gateway, operator configuration and browser UI.
   history with the real OpenCode CLI and a local inference fixture.
 - examples/service.test.mjs checks the persistent service, cancellation, billing
   error handling, process recovery and provider configuration changes.
+- examples/team.test.mjs checks roster ownership, scheduling, cancellation and recovery.
 - opencode-upgrade/check.mjs checks the release pins, API routes and events.
 
 ## Verify and upgrade
@@ -29,9 +30,10 @@ provider dependencies. No inference keys are required.
 node opencode-upgrade/check.mjs
 node examples/smoke.test.mjs
 node examples/service.test.mjs
+node examples/team.test.mjs
 ```
 
 For an upgrade, create a new branch at the desired upstream release tag,
 replay the ext changes, update the release marker, image defaults and
-documentation, and rerun both checks. Build and test the images before
+documentation, and rerun the checks. Build and test the images before
 advancing the workspace gitlink and its default gateway image tag together.
