@@ -31,7 +31,8 @@ async function change(track,value) {
     let result='';
     try {
         for await (const bytes of socket) result+=bytes;
-        if (JSON.parse(result)[track]!==mode) throw Error('Media switch failed');
+        const status=JSON.parse(result);
+        if (track==='both' ? !status.paired : status[track]!==mode) throw Error('Media switch failed');
     } finally {socket.destroy();}
 }
 
@@ -42,10 +43,12 @@ export function capturePresentation() {
     return async ()=>{
         const {revision,body}=snapshot();
         if (!revision || before===revision) return;
-        const entries=Object.entries(JSON.parse(body));
+        const request=JSON.parse(body);
+        const entries=Object.entries(request);
         if (!entries.length || entries.some(([track,value])=>
             !['audio','video'].includes(track) || typeof value!=='string' ||
             !(value.startsWith('uploads/') || (track==='audio' ? value==='monitor' : ['idle','desktop'].includes(value))))) throw Error();
+        if (request.video && request.video===request.audio) return change('both',request.video);
         for (const [track,value] of entries) await change(track,value);
     };
 }

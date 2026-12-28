@@ -144,7 +144,7 @@ async function serve(line, emit, signal) {
         stage = 'startup';
         const reused = await ready(options, signal);
         signal.throwIfAborted();
-        emit({kind:'runtime', state:'running', reused, workspace:true, files:true, team:true, rewind:true, platform, connections, writes});
+        emit({kind:'runtime', state:'running', reused, workspace:true, files:true, team:true, rewind:true, platform, events:platform, connections, writes});
         if (input.request.type === 'oc.list') emit({kind:'models', models});
         stage = 'request';
         const present=platform && writes && input.request.type==='oc.prompt' && input.request.agent==='build'

@@ -48,14 +48,26 @@ or syncing replays both streams. Build can write app files if the gateway
 enables `SURESTINFO_APP_WRITES=1` and operator permissions permit it. The
 Plan and report agents receive no new write permissions.
 
-The service owns a private X display, PulseAudio sink and one FFmpeg sender
-per track. The senders stop 15 seconds after the last viewer disconnects.
+The service owns a private X display and PulseAudio sink. A recording requested
+for both tracks uses one FFmpeg input and playback clock. A single-track
+change leaves the other track running. Senders stop 15 seconds after the
+last workspace subscription disconnects.
 Reconnecting resumes the selected sources while the service is alive.
 When scoped Build edits are enabled, the agent can update the project file
 `surestinfo-presentation.json` with a video or audio source on request.
 Only a file changed during a successful Build is applied. Sources can be
 regular files in uploads, desktop or idle for video, and monitor for audio.
 The viewer opens and synchronizes without a manual source picker.
+
+A project process can subscribe to browser interactions by opening the private
+Unix socket `opencode-media.sock` in Node's temporary directory and writing
+`{"action":"events"}` followed by a newline. Wait for `{"kind":"ready"}`.
+Each subsequent JSON line contains `kind` (event), `revision` (the shell
+hash), `name` and `payload`. The listener gets no RTP packets. The gateway
+accepts up to 8192 UTF-8 bytes per event, including its name and payload.
+Events are transient and may be dropped under load. Treat them as untrusted
+input and validate the application schema before updating any state.
+Events do not run commands, select media, persist data or start inference.
 
 With an authorized shell use `surestinfo-present status`, `surestinfo-present video desktop`,
 `surestinfo-present video idle`, `surestinfo-present audio monitor` or

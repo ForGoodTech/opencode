@@ -51,6 +51,7 @@ try {
     writeFileSync(presentationFile,JSON.stringify({video:'../invalid.mp4'}));
     await assert.rejects(invalid);
     await until(()=>state.video==='loop' && state.audio==='loop');
+    assert.equal(state.paired,true);
     const previous={...packets};
     await until(()=>packets.video>previous.video+15 && packets.audio>previous.audio+15);
     send({action:'media',track:'video',mode:'loop',path:'uploads/../fixture.mp4'});
@@ -65,7 +66,13 @@ try {
     await until(()=>packets.audio>last.audio+5 && packets.video>last.video+5);
     assert.equal(state.video,'loop');
     assert.equal(state.audio,'loop');
-    console.log('Loopback RTP, monitor, desktop and file switching passed');
+    assert.equal(state.paired,true);
+    const before=packets.audio;
+    send({action:'media',track:'video',mode:'idle'});
+    await until(()=>state.video==='idle' && packets.audio>before+12);
+    assert.equal(state.audio,'loop');
+    assert.equal(state.paired,false);
+    console.log('Loopback RTP, paired playback, reconnect and independent switching passed');
 } finally {
     client.destroy();
     await stop();
