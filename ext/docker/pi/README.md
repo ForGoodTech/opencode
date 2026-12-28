@@ -31,6 +31,29 @@ rename a session with oc.rename and delete one with oc.delete. Deletion
 includes native child sessions. The adapter checks that the session is
 absent before acknowledging deletion.
 
+### Team
+
+The persistent service advertises `team: true` on its running event. The
+gateway sends `oc.team` for the active project. The response is one JSON
+object split across ordered `team` text frames, followed by the normal
+completion frame. Load the roster first and include its version when
+saving, deleting, testing, reporting or starting work. Status, pause, meta
+and results are independent of the editor version.
+
+The service owns `team/.surestinfo-opencode.json`, member workspaces and
+`team/report.md` in the project volume. A pre-existing unmanaged team
+directory prevents adoption or deletion. Save regenerates only the managed
+part of member instructions and leaves the project AGENTS.md alone.
+Removing members and saving deletes their obsolete workspaces.
+
+Formation proposes drafts. Tests and runs use temporary native report
+sessions with tool permissions denied. The coordinator supplies the
+specification and summaries of prior results, writes Markdown deliverables
+and serializes runs. It keeps credentials in memory only. Saving a roster
+clears registrations. A service restart interrupts pending work and pauses
+registered intervals until explicitly resumed. Disconnecting the browser
+leaves scheduled work running. Stop the runtime when retiring credentials.
+
 ### Project Files and prompt images
 
 When the running event includes `files: true`, the gateway can run
@@ -47,7 +70,7 @@ checks the format and byte limits, and passes native file parts to OpenCode.
 OpenCode can retain the images in its own session database. History reports
 the attachment count without returning the image data.
 
-Run `node examples/files.test.mjs` and `node examples/service.test.mjs`
+Run `node examples/team.test.mjs`, `node examples/files.test.mjs` and `node examples/service.test.mjs`
 from `ext` on Linux. The service test uses the pinned CLI and a local provider.
 
 ## Single request compatibility
