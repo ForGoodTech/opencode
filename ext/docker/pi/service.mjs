@@ -19,6 +19,7 @@ import { prepare } from './config.mjs';
 const platform = process.env.SURESTINFO_PLATFORM==='1';
 const connections = platform && process.env.SURESTINFO_CONNECTIONS==='1';
 const writes = platform && process.env.SURESTINFO_APP_WRITES==='1';
+const project = writes && process.env.SURESTINFO_PROJECT_BUILD==='1';
 const base = 'http://127.0.0.1:4096';
 let headers;
 let server;
@@ -124,12 +125,16 @@ async function serve(line, emit, signal) {
         if (platform) {
             options.instructions = [...(options.instructions||[]),fileURLToPath(new URL('./runtime.md',import.meta.url))];
             if (writes && options.permission.edit===undefined && !options.agent?.build?.permission) {
-                options.plugin = [...(options.plugin||[]),new URL('./scoped.mjs',import.meta.url).href];
+                const full = project && options.permission.bash===undefined &&
+                    input.config.permission?.['*']===undefined && !options.tools && !options.agent?.build?.tools;
+                if (full) options.instructions.push(fileURLToPath(new URL('./project.md',import.meta.url)));
+                options.plugin = [...(options.plugin||[]),new URL(full?'./build.mjs':'./scoped.mjs',import.meta.url).href];
                 options.agent = {...options.agent,build:{...options.agent?.build,permission:{
                     // 1.2.27 filters GPT's apply_patch separately from write/edit.
                     // The patch tool then checks every changed path against edit.
                     ...(options.permission.apply_patch===undefined ? {apply_patch:'allow'} : {}),
-                    edit:{'*':'deny','app-surface/*':'allow',[process.cwd().slice(1)+'/app-surface/*']:'allow',
+                    ...(full ? {bash:'allow',external_directory:{'/opt/surestinfo/examples/*':'allow'}} : {}),
+                    edit:full ? 'allow' : {'*':'deny','app-surface/*':'allow',[process.cwd().slice(1)+'/app-surface/*']:'allow',
                         [presentationFile]:'allow',[process.cwd().slice(1)+'/'+presentationFile]:'allow'}
                 }}};
                 pictures?.configure(options,input.request,signal);

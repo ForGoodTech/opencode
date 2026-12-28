@@ -5,10 +5,20 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
     && npm install --global playwright@1.66.1 "opencode-ai@${OPENCODE_VERSION}" \
     && mkdir -p /opt/google/chrome && ln -s /usr/bin/chromium /opt/google/chrome/chrome \
     && npm cache clean --force
+# Same pinned CPU voice model and Python wheels as the video studio.
+RUN apt-get update && apt-get install -y --no-install-recommends python3-venv curl libgomp1 libsndfile1 espeak-ng fonts-liberation fonts-noto-core \
+    && rm -rf /var/lib/apt/lists/*
+COPY --chmod=0644 speech.lock models.sh /opt/
+RUN python3 -m venv /opt/speech && /opt/speech/bin/pip install --no-cache-dir --only-binary=:all: --require-hashes -r /opt/speech.lock
+RUN bash /opt/models.sh
+ENV PATH="/opt/speech/bin:${PATH}" NODE_PATH=/usr/local/lib/node_modules
 LABEL com.surestinfo.opencode.service="1"
-COPY --chmod=0644 scoped.mjs image.mjs platform.mjs media.mjs surface.mjs present.mjs presentation.mjs runtime.md team.mjs team-store.mjs api.mjs files.mjs start.mjs config.mjs service.mjs client.mjs /opt/surestinfo/
+COPY --chmod=0755 kokoro.py /opt/kokoro/kokoro.py
+RUN ln -s /opt/kokoro/kokoro.py /usr/local/bin/kokoro
+COPY examples/picture/ /opt/surestinfo/examples/picture/
+COPY --chmod=0644 project.md build.mjs scoped.mjs image.mjs platform.mjs media.mjs surface.mjs present.mjs presentation.mjs runtime.md team.mjs team-store.mjs api.mjs files.mjs start.mjs config.mjs service.mjs client.mjs /opt/surestinfo/
 # Some builders also apply COPY --chmod to the destination directory.
-RUN chmod 0755 /opt/surestinfo /opt/surestinfo/present.mjs \
+RUN chmod -R a+rX /opt/surestinfo/examples && chmod 0755 /opt/surestinfo /opt/surestinfo/present.mjs \
     && ln -s /opt/surestinfo/present.mjs /usr/local/bin/surestinfo-present \
     && mkdir -p /home/node/project && chown node:node /home/node/project
 USER node
