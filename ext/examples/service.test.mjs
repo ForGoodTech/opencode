@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
 import {createServer} from 'node:http';
-import {mkdtemp,rm,readFile,writeFile} from 'node:fs/promises';
+import {mkdtemp,readdir,rm,readFile,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {existsSync} from 'node:fs';
 import {join} from 'node:path';
@@ -11,8 +11,9 @@ import {fileURLToPath} from 'node:url';
 import {setTimeout as delay} from 'node:timers/promises';
 
 const home = await mkdtemp(join(tmpdir(),'si-test-'));
-const env = {SURESTINFO_IMAGES:'1',SURESTINFO_PLATFORM:'1',SURESTINFO_APP_WRITES:'1',PATH:process.env.PATH,HOME:home,TMPDIR:home,OPENCODE_DISABLE_AUTOUPDATE:'true',
-    OPENCODE_DISABLE_MODELS_FETCH:'true',OPENCODE_DISABLE_DEFAULT_PLUGINS:'true'};
+const studio=process.argv.includes('--studio');
+const env = {SURESTINFO_PROJECT_BUILD:studio?'1':'0',SURESTINFO_IMAGES:'1',SURESTINFO_PLATFORM:'1',SURESTINFO_APP_WRITES:'1',PATH:process.env.PATH,HOME:home,TMPDIR:home,OPENCODE_DISABLE_AUTOUPDATE:'true',
+    OPENCODE_DISABLE_LSP_DOWNLOAD:'true',OPENCODE_DISABLE_MODELS_FETCH:'true',OPENCODE_DISABLE_DEFAULT_PLUGINS:'true'};
 const start = name=>spawn(process.execPath, [...(name==='service'?['--import',join(home,'fixture.mjs')]:[]),fileURLToPath(new URL('../docker/pi/'+name+'.mjs',import.meta.url))],
     {env, cwd:home, stdio:['pipe','pipe','inherit']});
 let count = 0;
@@ -20,6 +21,25 @@ let received = false;
 let teamTools;
 let published=false;
 let generated=false;
+let displayed=false;
+let step=0;
+const movie='Please make a short video to match the theme of the card. Present it to the video surface. Use the free Kokoro sound.';
+if (studio) Object.assign(env,{DISPLAY:':'+(process.pid%5000+500),XDG_RUNTIME_DIR:home+'/audio',
+    PULSE_SERVER:'unix:'+home+'/audio/pulse/native',PULSE_SINK:'surest'});
+const render=`import subprocess as sp
+from pathlib import Path
+card=next(Path('uploads').glob('generated-*.jpg'))
+sp.run(['kokoro','voice.wav'],input=b'Happy New Year!',check=True)
+sp.run(['ffmpeg','-v','error','-loop','1','-i',str(card),'-i','voice.wav',
+        '-vf','scale=320:180,fade=in:0:12','-t','3','-pix_fmt','yuv420p','-c:v','libx264','-c:a','aac',
+        'uploads/movie.mp4'],check=True)
+sp.run(['surestinfo-present','status'],check=True)
+result=sp.check_output(['surestinfo-present','both','loop','uploads/movie.mp4'])
+Path('media.json').write_bytes(result)`;
+function tool(name, args, id) {
+    return [[{role:'assistant',tool_calls:[{index:0,id,type:'function',function:{
+        name,arguments:JSON.stringify(args)}}]},null],[{},'tool_calls']];
+}
 let plan;
 const card='Generate a photo realistic happy new year card. Present it to the app surface for me to copy.';
 const patches=new Set();
@@ -44,11 +64,26 @@ const mock = createServer(async (req,res)=>{
         frames=[[{role:'assistant',tool_calls:[{index:0,id:'app',type:'function',function:{
             name:'write',arguments:JSON.stringify(args)}}]},null],[{},'tool_calls']];
     }
-    if (input.includes(card)) {
+    if (studio && input.includes(movie)) {
+        if (step===0 && tools.some(t=>t.function.name==='apply_patch')) {
+            const patchText=['*** Begin Patch','*** Add File: render.py',...render.split('\n').map(line=>'+'+line),'*** End Patch'].join('\n');
+            frames=tool('apply_patch',{patchText},'script');
+            step++;
+        } else if (step===1 && tools.some(t=>t.function.name==='bash')) {
+            frames=tool('bash',{command:'python3 render.py',description:'Render the narrated card'},'render');
+            step++;
+        }
+    } else if (input.includes(card)) {
         if (!generated && tools?.some(t=>t.function.name==='surestinfo_generate_image')) {
             generated=true;
             frames=[[{role:'assistant',tool_calls:[{index:0,id:'card',type:'function',function:{
-                name:'surestinfo_generate_image',arguments:JSON.stringify({prompt:card,present:true})}}]},null],[{},'tool_calls']];
+                name:'surestinfo_generate_image',arguments:JSON.stringify({prompt:card,bundle:true})}}]},null],[{},'tool_calls']];
+        } else if (studio && !displayed && tools.some(t=>t.function.name==='bash')) {
+            displayed=true;
+            const command=`test -z "$OPENCODE_CONFIG_CONTENT$OPENCODE_SERVER_PASSWORD" &&
+cp /opt/surestinfo/examples/picture/* app-surface/ &&
+python3 -c 'import glob,json,os;os.chdir("app-surface");open("data.json","w").write("{}");json.dump(dict(files=glob.glob("generated-*.txt"),mediaMode="side"),open("manifest.json","w"))'`;
+            frames=tool('bash',{command,description:'Create the web app'},'app');
         }
     } else if (model==='gpt-6.3-astra') {
         const path=input.includes('Test move') ? 'move' : input.includes('Test outside') ? 'outside.txt' : 'app-surface/gpt.txt';
@@ -100,7 +135,7 @@ globalThis.fetch=(url,opts)=>{
 const service = start('service');
 async function run(request, cancel=false) {
     const client = start('client');
-    const timeout = setTimeout(()=>client.kill(),90000);
+    const timeout = setTimeout(()=>client.kill(),request.text===movie ? 180000 : 90000);
     let output='';
     client.stdout.setEncoding('utf8').on('data',chunk=>{
         output+=chunk;
@@ -150,11 +185,11 @@ try {
     assert.ok(published,'Build should expose the scoped write tool');
     assert.equal(await readFile(join(home,'app-surface/index.html'),'utf8'),'<button>Sample</button>');
     await run({type:'oc.delete',session:app.find(e=>e.kind==='created').session});
-    for (const text of ['Test GPT editor','Test outside','Test move']) {
+    for (const text of studio ? ['Test GPT editor'] : ['Test GPT editor','Test outside','Test move']) {
         const result=await run({type:'oc.prompt',text,agent:'build',model:'test/gpt-6.3-astra'});
         await run({type:'oc.delete',session:result.find(e=>e.kind==='created').session});
     }
-    assert.equal(patches.size,3);
+    assert.equal(patches.size,studio?1:3);
     assert.equal((await readFile(join(home,'app-surface/gpt.txt'),'utf8')).trim(),'patched');
     assert.ok(!existsSync(join(home,'outside.txt')));
     const review=await run({type:'oc.prompt',text:'Check plan tools',agent:'plan',model:'test/local'});
@@ -162,9 +197,20 @@ try {
     await run({type:'oc.delete',session:review.find(e=>e.kind==='created').session});
     const image=await run({type:'oc.prompt',text:card,agent:'build',model:'test/gpt-6.3-astra'});
     assert.ok(generated,'Build should offer image generation');
-    const {entry}=JSON.parse(await readFile(join(home,'app-surface/manifest.json'),'utf8'));
-    assert.match(await readFile(join(home,'app-surface',entry),'utf8'),/data:image\/jpeg;base64,/);
-    assert.ok((await readFile(join(home,'uploads',entry.replace('.html','.jpg')))).length>0);
+    if (studio) {
+        const {snapshot}=await import('../docker/pi/surface.mjs');
+        const before=snapshot(home,'demo');
+        assert.match(before.shell.files['app.js'],/surface.copy/);
+        assert.equal(before.shell.mediaMode,'side');
+        await run({type:'oc.prompt',text:movie,session:image.find(e=>e.kind==='created').session,agent:'build',model:'test/gpt-6.3-astra'});
+        assert.equal(step,2);
+        assert.equal(snapshot(home,'demo').shell.revision,before.shell.revision);
+        assert.ok(JSON.parse(await readFile(join(home,'media.json'),'utf8')).paired);
+        console.log('Build created the card app, rendered a Kokoro movie and selected paired playback');
+    } else assert.ok(!existsSync(join(home,'app-surface/manifest.json')));
+    const entry=(await readdir(join(home,'app-surface'))).find(name=>name.startsWith('generated-'));
+    assert.match(await readFile(join(home,'app-surface',entry),'utf8'),/^data:image\/jpeg;base64,/);
+    assert.ok((await readFile(join(home,'uploads',entry.replace('.txt','.jpg')))).length>0);
     await run({type:'oc.delete',session:image.find(e=>e.kind==='created').session});
     const failed=await run(request);
     assert.ok(failed.some(e=>e.code==='balance'));
@@ -193,12 +239,13 @@ try {
     const tailId=history.filter(e=>e.kind==='message').at(-1).messageId;
     assert.equal(picture.find(e=>e.kind==='final').turnId,turns.at(-1).messageId);
     assert.equal(picture.find(e=>e.kind==='final').tailId,tailId);
+    const previous=await readFile(join(home,'app-surface/index.html'),'utf8');
     const rewind={type:'oc.rewind',session,turnId:turns.at(-2).messageId,tailId};
     assert.ok((await run({...rewind,tailId:'msg_stale'})).some(e=>e.code==='changed'));
     assert.ok((await run(rewind)).some(e=>e.kind==='rewound'));
     const remaining=(await run({type:'oc.history',session})).filter(e=>e.role==='user');
     assert.deepEqual(remaining.map(e=>e.messageId),turns.slice(0,-2).map(e=>e.messageId));
-    assert.equal(await readFile(join(home,'app-surface/index.html'),'utf8'),'<button>Sample</button>');
+    assert.equal(await readFile(join(home,'app-surface/index.html'),'utf8'),previous);
     const rename=await run({type:'oc.rename',session,text:'Renamed thread'});
     assert.ok(rename.some(e=>e.kind==='renamed' && e.session===session && e.title==='Renamed thread'));
     assert.equal(await pid(),first);

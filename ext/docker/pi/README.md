@@ -52,15 +52,28 @@ Scoped Build exposes the 1.2.27 patch editor to GPT models, subject to the
 same edit rules. The local guard rejects compound rename operations because
 that release checks only their source against the edit path rules.
 
-With scoped writes, the gateway can set `SURESTINFO_IMAGES=1` to add the
+Development gateways may set `SURESTINFO_PROJECT_BUILD=1` alongside
+`SURESTINFO_APP_WRITES=1` for trusted Build sessions. This enables ordinary
+project editing and shell commands when no operator Build, edit or shell
+policy overrides the defaults. The shell hook clears configuration and
+server passwords from the command environment. The container is the trust
+boundary. Never expose this mode to untrusted users or share production keys.
+Plan and Team have no additional grants. The image provides Python, Pillow,
+NumPy, Playwright, FFmpeg and local CPU Kokoro. The pinned dependencies and
+model digests match the workspace video studio. Build downloads them once.
+Pipe speech text to `kokoro narration.wav` or use `--input script.txt`.
+Use `surestinfo-present both loop uploads/movie.mp4` for paired playback.
+
+With automatic writes, the gateway can set `SURESTINFO_IMAGES=1` to add the
 `surestinfo_generate_image` tool. This uses the configured Console provider at
 the exact Console OpenAI endpoint and bills its key. The per-project MCP
 server accepts one generation attempt during an active Build turn. It sends
 the image description to gpt-image-2.5-sunburst and saves a normalized JPEG
-in uploads. With present enabled it publishes a self-contained image shell
-and atomically replaces the current app manifest. No image URL, provider
-response body or credential is returned to the model. The viewer handles
-copy and download outside the sandbox. Check rendered revisions separately.
+in uploads. With bundle enabled it also prepares a data URL text asset.
+The tool leaves the manifest and app shell alone. The agent writes the app
+and chooses its layout. The optional picture example includes app-owned
+controls using SurestInfoAppSurface.copy(blob) and .download(blob, name).
+These require user activation. Check rendered revisions separately.
 
 The service owns a private X display and PulseAudio sink. A recording requested
 for both tracks uses one FFmpeg input and playback clock. A single-track
