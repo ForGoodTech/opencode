@@ -29,7 +29,10 @@ plan or build agent. Session listings include the creation time in seconds,
 and history groups native text parts by message. The managed gateway can
 rename a session with oc.rename and delete one with oc.delete. Deletion
 includes native child sessions. The adapter checks that the session is
-absent before acknowledging deletion.
+absent before acknowledging deletion. With rewind support, oc.rewind checks
+the selected user message ID and the last native message ID, then deletes
+the selected turn and newer messages in reverse order. It does not roll back
+project files. On interruption reload the thread before attempting another edit.
 
 ### Platform subscription
 
@@ -48,7 +51,13 @@ Plan and report agents receive no new write permissions.
 The service owns a private X display, PulseAudio sink and one FFmpeg sender
 per track. The senders stop 15 seconds after the last viewer disconnects.
 Reconnecting resumes the selected sources while the service is alive.
-Use `surestinfo-present status`, `surestinfo-present video desktop`,
+When scoped Build edits are enabled, the agent can update the project file
+`surestinfo-presentation.json` with a video or audio source on request.
+Only a file changed during a successful Build is applied. Sources can be
+regular files in uploads, desktop or idle for video, and monitor for audio.
+The viewer opens and synchronizes without a manual source picker.
+
+With an authorized shell use `surestinfo-present status`, `surestinfo-present video desktop`,
 `surestinfo-present video idle`, `surestinfo-present audio monitor` or
 `surestinfo-present video loop uploads/sample.mp4`. Audio loops use the same
 syntax with `audio`. The viewer receives H.264 and Opus via the authenticated

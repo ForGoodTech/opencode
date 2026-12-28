@@ -12,6 +12,7 @@ import { execute } from './api.mjs';
 import {Refusal} from './team-store.mjs';
 import {team} from './team.mjs';
 import {media} from './media.mjs';
+import {capturePresentation,presentationFile} from './presentation.mjs';
 import { prepare } from './config.mjs';
 
 const platform = process.env.SURESTINFO_PLATFORM==='1';
@@ -123,7 +124,8 @@ async function serve(line, emit, signal) {
             options.instructions = [...(options.instructions||[]),fileURLToPath(new URL('./runtime.md',import.meta.url))];
             if (writes && options.permission.edit===undefined && !options.agent?.build?.permission) {
                 options.agent = {...options.agent,build:{...options.agent?.build,permission:{
-                    edit:{'*':'deny','app-surface/*':'allow',[process.cwd().slice(1)+'/app-surface/*']:'allow'}
+                    edit:{'*':'deny','app-surface/*':'allow',[process.cwd().slice(1)+'/app-surface/*']:'allow',
+                        [presentationFile]:'allow',[process.cwd().slice(1)+'/'+presentationFile]:'allow'}
                 }}};
             }
         }
@@ -142,14 +144,22 @@ async function serve(line, emit, signal) {
         stage = 'startup';
         const reused = await ready(options, signal);
         signal.throwIfAborted();
-        emit({kind:'runtime', state:'running', reused, workspace:true, files:true, team:true, platform, connections, writes});
+        emit({kind:'runtime', state:'running', reused, workspace:true, files:true, team:true, rewind:true, platform, connections, writes});
         if (input.request.type === 'oc.list') emit({kind:'models', models});
         stage = 'request';
+        const present=platform && writes && input.request.type==='oc.prompt' && input.request.agent==='build'
+            ? capturePresentation() : null;
+        let failed=false;
         await execute(base, input.request, model, frame=>{
+            if (frame.kind==='fault') failed=true;
             // A reconnect can list threads while a scheduled member runs.
             if (frame.kind==='session' && frame.session===teamSession) return;
             emit(frame);
         }, {headers, signal});
+        if (present && !failed && !signal.aborted) {
+            stage='presentation';
+            await present();
+        }
     } catch (err) {
         if (err.message === 'abort failed') await stop();
         const code = signal.aborted ? 'cancelled' : stage;

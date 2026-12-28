@@ -61,13 +61,38 @@ export async function execute(base, request, model, emit, {headers, signal, team
         session('created', created);
     }
     const path = '/session/'+encodeURIComponent(id)+'/message';
+    if (request.type === 'oc.rewind') {
+        // OpenCode revert can change files. Delete native messages newest
+        // first, including tool steps, without replaying a prompt or editing files.
+        const recent = () => api(path+'?limit=100');
+        const rows = await recent();
+        const first = rows.findIndex(({info})=>info.role==='user' && info.id===request.turnId);
+        if (first<0 || rows.at(-1).info.id!==request.tailId ||
+            rows.slice(first).some(({info})=>info.sessionID!==id || !/^msg_[a-zA-Z0-9_-]+$/.test(info.id))) {
+            return emit({kind:'fault',code:'changed'});
+        }
+        const keep = rows[first-1]?.info.id;
+        try {
+            for (const {info} of rows.slice(first).reverse()) {
+                if (await api(path+'/'+encodeURIComponent(info.id),undefined,'DELETE')!==true) throw Error();
+            }
+            const after = await recent();
+            if (keep ? after.at(-1)?.info.id!==keep : after.some(({info})=>rows.some(r=>r.info.id===info.id))) throw Error();
+        } catch {
+            return emit({kind:'fault',code:'rewind'});
+        }
+        emit({kind:'rewound',session:id});
+        return;
+    }
     if (request.type === 'oc.history') {
-        for (const {info, parts} of await api(path+'?limit=100')) {
+        const history=await api(path+'?limit=100');
+        const tailId=history.at(-1)?.info.id;
+        for (const {info, parts} of history) {
             const content = parts.filter(part=>part.type === 'text' && !part.synthetic && !part.ignored)
                 .map(part=>part.text).join('\n');
             const attachments = info.role==='user' ? parts.filter(part=>part.type==='file' && part.mime?.startsWith('image/')).length : 0;
             if (!content && !attachments) continue;
-            emit({kind:'message', role:info.role, agent:info.agent === 'plan' ? 'plan' : 'build',attachments});
+            emit({kind:'message', messageId:info.id, tailId, role:info.role, agent:info.agent === 'plan' ? 'plan' : 'build',attachments});
             text('text', content);
             if (attachments) text('text','\n\n['+attachments+' image attachment(s) in OpenCode history]');
         }
@@ -93,15 +118,18 @@ export async function execute(base, request, model, emit, {headers, signal, team
             model:{providerID:model.slice(0,split), modelID:model.slice(split+1)},
             parts:[{type:'text',text:request.text},...attachments]
         });
+        // Keep the original final event compatible with earlier gateways.
+        const final={kind:'final',turnId:result.info?.parentID,tailId:result.info?.id};
         if (result.info?.error) {
             if (!signal) throw Error('Generation failed');
+            emit(final);
             emit({kind:'fault',code:failure(result.info.error)});
             return;
         }
         // The HTTP result reconciles missing events and replaces partial text.
         controller.abort();
         await stream;
-        emit({kind:'final'});
+        emit(final);
         text('text',result.parts.filter(p=>p.type==='text' && !p.ignored && !p.synthetic).map(p=>p.text).join('\n'));
     } finally {
         signal?.removeEventListener('abort', abort);

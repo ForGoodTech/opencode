@@ -10,6 +10,16 @@ data, files and mediaMode (side, hidden, overlay or background). Limit files
 to 2 MiB and the whole app to 16 MiB. The gateway mirrors revisions over
 WebRTC. A file write alone does not confirm viewer rendering.
 
+The Pop up app button opens the shared viewer automatically. Never send the
+user to Settings to start playback. For requested recordings, use Build to
+write surestinfo-presentation.json at the project root. For a movie write
+{"video":"uploads/movie.mp4","audio":"uploads/movie.mp4"}. Include only tracks
+that should change. For audio alone use {"audio":"uploads/song.ogg"}. To
+restore normal output write {"video":"idle","audio":"monitor"}. To show the
+runtime display use {"video":"desktop"}. The runtime applies this file only
+when changed during a successful Build with scoped presentation enabled.
+Do not copy recordings into app-surface. A source change does not prove playback.
+
 With authorized shell access, use surestinfo-present status before switching
 sources. Use surestinfo-present video desktop for the private X display,
 video idle to return, video loop uploads/movie.mp4 or audio loop uploads/music.ogg

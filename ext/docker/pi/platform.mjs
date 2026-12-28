@@ -21,7 +21,6 @@ input.on('line',line=>{
     lease.refresh();
     const message = JSON.parse(line);
     if (message.action==='sync') refresh(true);
-    if (message.action==='media' && !media.destroyed) media.write(line+'\n');
 });
 const timer = setInterval(()=>{if (!process.stdout.writableLength) refresh();},1500);
 input.on('close',()=>{clearTimeout(lease);clearInterval(timer);media.destroy();});

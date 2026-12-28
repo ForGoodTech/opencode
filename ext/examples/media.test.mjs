@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {createConnection} from 'node:net';
 import {createInterface} from 'node:readline';
-import {mkdtempSync,rmSync,mkdirSync} from 'node:fs';
+import {writeFileSync,mkdtempSync,rmSync,mkdirSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
 import {setTimeout as delay} from 'node:timers/promises';
 
@@ -43,7 +43,13 @@ try {
     const path='uploads/fixture.mp4';
     execFileSync('ffmpeg',['-v','error','-f','lavfi','-i','color=c=red:s=320x180','-f','lavfi','-i','anullsrc',
         '-t','1','-c:v','libx264','-c:a','aac',path]);
-    for (const track of ['video','audio']) send({action:'media',track,mode:'loop',path});
+    const {capturePresentation,presentationFile}=await import('../docker/pi/presentation.mjs');
+    const update=capturePresentation();
+    writeFileSync(presentationFile,JSON.stringify({video:path,audio:path}));
+    await update();
+    const invalid=capturePresentation();
+    writeFileSync(presentationFile,JSON.stringify({video:'../invalid.mp4'}));
+    await assert.rejects(invalid);
     await until(()=>state.video==='loop' && state.audio==='loop');
     const previous={...packets};
     await until(()=>packets.video>previous.video+15 && packets.audio>previous.audio+15);
