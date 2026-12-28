@@ -59,6 +59,7 @@ async function terminate(child) {
 export function media(grace=15000) {
     let expiry;
     const clients = new Set();
+    const observers = new Set();
     const streams = new Map();
     const children = [];
     const defaults = {video:'idle',audio:'monitor'};
@@ -66,7 +67,7 @@ export function media(grace=15000) {
     let queue = Promise.resolve();
     const send = (client,data)=>client.write(JSON.stringify(data)+'\n');
     function status() {
-        const data = {kind:'media'};
+        const data = {kind:'media',paired:paired()};
         for (const [track,stream] of streams) data[track]=stream.mode;
         for (const client of clients) send(client,data);
         return data;
@@ -76,36 +77,71 @@ export function media(grace=15000) {
             for (const client of clients) send(client,{kind:'media',error:'Check the media source, format and runtime.'});
         });
     }
+    function paired() {
+        const video=streams.get('video');
+        const audio=streams.get('audio');
+        return !!(video?.paired && audio?.paired && video.path===audio.path);
+    }
+    // Paired playback uses a single demuxer and clock. Keep the old process
+    // while either track still needs it. A new selection gets its own socket
+    // so late packets and the retired half of a pair cannot reach the peer.
+    async function release(tracks) {
+        const previous=new Set();
+        for (const track of tracks) {
+            const stream=streams.get(track);
+            if (stream.child) previous.add(stream.child);
+            stream.child=null;
+        }
+        for (const stream of streams.values()) previous.delete(stream.child);
+        await Promise.all([...previous].map(terminate));
+    }
     async function select(track,mode,path) {
-        const stream = streams.get(track);
-        if (!stream || closed) throw Error();
-        const input = source(track,mode,path);
+        const both=track==='both' && mode==='loop';
+        const tracks=both ? ['video','audio'] : [track];
+        if (closed || !tracks.every(key=>streams.has(key))) throw Error();
+        const input=source(track,mode,path);
+        const sockets=[];
+        const cleanup=()=>sockets.forEach(socket=>socket.close());
         let child;
         try {
-            if (mode==='loop') await verify(track,input);
-            const previous = stream.child;
-            stream.child = null;
-            await terminate(previous);
+            if (mode==='loop') await Promise.all(tracks.map(key=>verify(key,input)));
+            const args=mode==='loop' ? ['-re','-stream_loop','-1',...input.args] : input;
+            for (const key of tracks) {
+                const socket=createSocket('udp4');
+                sockets.push(socket);
+                socket.bind(0,'127.0.0.1');
+                await once(socket,'listening');
+                socket.on('message',(packet,from)=>{
+                    if (!child || streams.get(key).child!==child || packet.length>1500 || packet.length<12) return;
+                    for (const client of clients) {
+                        if (client.writableLength<512*1024) send(client,{kind:key,port:from.port,packet:packet.toString('base64')});
+                    }
+                });
+                if (both) args.push('-map','0:'+key[0]+':0');
+                args.push(...output[key],'-flush_packets','1','-f','rtp',
+                    'rtp://127.0.0.1:'+socket.address().port+'?pkt_size=1200');
+            }
+            await release(tracks);
             if (closed) return;
-            const url = 'rtp://127.0.0.1:'+stream.socket.address().port+'?pkt_size=1200';
-            const args = mode==='loop' ? ['-re','-stream_loop','-1',...input.args] : input;
-            const stdio = mode==='loop' ? ['ignore','ignore','ignore',input.fd] : 'ignore';
-            child = spawn('ffmpeg',[...base,...args,...output[track],'-flush_packets','1','-f','rtp',url],{stdio});
+            const stdio=mode==='loop' ? ['ignore','ignore','ignore',input.fd] : 'ignore';
+            child=spawn('ffmpeg',[...base,...args],{stdio});
         } finally {
+            if (!child) cleanup();
             if (mode==='loop') closeSync(input.fd);
         }
-        stream.path = path;
-        stream.mode = mode;
-        stream.child = child;
+        for (const key of tracks) streams.set(key,{path,mode,child,paired:both});
         child.on('error',()=>{});
         child.once('close',()=>{
-            if (stream.child!==child || closed) return;
-            stream.mode='unavailable';
+            cleanup();
+            const lost=tracks.filter(key=>streams.get(key).child===child);
+            if (closed || !lost.length) return;
+            for (const key of lost) streams.get(key).mode='unavailable';
             status();
             setTimeout(()=>{
-                if (!closed && stream.child===child) schedule(async ()=>{
-                    if (stream.child!==child) return;
-                    await select(track,defaults[track]);
+                if (!closed) schedule(async ()=>{
+                    for (const key of lost) {
+                        if (streams.get(key).child===child) await select(key,defaults[key]);
+                    }
                     status();
                 });
             },2000).unref();
@@ -113,6 +149,10 @@ export function media(grace=15000) {
     }
     async function start() {
         if (streams.size) {
+            if (paired() && !streams.get('video').child && !streams.get('audio').child) {
+                try {return await select('both','loop',streams.get('video').path);}
+                catch { /* The original recording may have been removed. */ }
+            }
             for (const [track,stream] of streams) {
                 if (stream.child) continue;
                 try {await select(track,stream.mode,stream.path);}
@@ -130,32 +170,20 @@ export function media(grace=15000) {
             children.push(child);
         }
         for (const track of Object.keys(defaults)) {
-            const socket = createSocket('udp4');
-            socket.bind(0,'127.0.0.1');
-            await once(socket,'listening');
-            socket.on('message',(packet,from)=>{
-                if (packet.length>1500 || packet.length<12) return;
-                for (const client of clients) {
-                    if (client.writableLength<512*1024) send(client,{kind:track,port:from.port,packet:packet.toString('base64')});
-                }
-            });
-            streams.set(track,{socket});
+            streams.set(track,{});
             await select(track,defaults[track]);
         }
     }
     const server = createServer(socket=>{
         socket.on('error',()=>{});
         socket.on('close',()=>{
+            if (observers.delete(socket)) return;
             clients.delete(socket);
             if (closed || clients.size) return;
             clearTimeout(expiry);
             expiry = setTimeout(()=>schedule(async ()=>{
                 if (closed || clients.size) return;
-                await Promise.all([...streams.values()].map(stream=>{
-                    const child=stream.child;
-                    stream.child=null;
-                    return terminate(child);
-                }));
+                await release(streams.keys());
             }),grace);
             expiry.unref();
         });
@@ -164,6 +192,24 @@ export function media(grace=15000) {
         lines.on('line',line=>{
             let command;
             try {command=JSON.parse(line);} catch {return socket.destroy();}
+            if (!command || typeof command!=='object') return socket.destroy();
+            // Per-container observers opt in. Events are transient data, never
+            // shell commands, media controls or input to the inference server.
+            if (observers.has(socket)) return;
+            if (command.action==='events' && !clients.has(socket)) {
+                observers.add(socket);
+                send(socket,{kind:'ready'});
+                return;
+            }
+            if (command.action==='event') {
+                if (!clients.has(socket) || !command.data || Buffer.byteLength(line)>16384) return;
+                const {name,payload}=command.data;
+                if (typeof name!=='string' || !name || name.length>128) return;
+                for (const observer of observers) {
+                    if (observer.writableLength<65536) send(observer,{kind:'event',revision:command.revision,name,payload});
+                }
+                return;
+            }
             schedule(async ()=>{
                 if (closed || socket.destroyed) return;
                 clearTimeout(expiry);
@@ -187,12 +233,10 @@ export function media(grace=15000) {
         closed=true;
         clearTimeout(expiry);
         server.close();
+        for (const observer of observers) observer.destroy();
         for (const client of clients) client.destroy();
         await queue;
-        await Promise.all([...streams.values()].map(async stream=>{
-            await terminate(stream.child);
-            stream.socket.close();
-        }));
+        await release(streams.keys());
         await Promise.all(children.map(terminate));
     };
 }
