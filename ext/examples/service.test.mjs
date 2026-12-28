@@ -142,6 +142,16 @@ try {
     const history = await run({type:'oc.history',session});
     assert.ok(history.some(e=>e.attachments===1));
     assert.ok(!JSON.stringify(history).includes(pixel));
+    const turns=history.filter(e=>e.kind==='message' && e.role==='user');
+    const tailId=history.filter(e=>e.kind==='message').at(-1).messageId;
+    assert.equal(picture.find(e=>e.kind==='final').turnId,turns.at(-1).messageId);
+    assert.equal(picture.find(e=>e.kind==='final').tailId,tailId);
+    const rewind={type:'oc.rewind',session,turnId:turns.at(-2).messageId,tailId};
+    assert.ok((await run({...rewind,tailId:'msg_stale'})).some(e=>e.code==='changed'));
+    assert.ok((await run(rewind)).some(e=>e.kind==='rewound'));
+    const remaining=(await run({type:'oc.history',session})).filter(e=>e.role==='user');
+    assert.deepEqual(remaining.map(e=>e.messageId),turns.slice(0,-2).map(e=>e.messageId));
+    assert.equal(await readFile(join(home,'app-surface/index.html'),'utf8'),'<button>Sample</button>');
     const rename=await run({type:'oc.rename',session,text:'Renamed thread'});
     assert.ok(rename.some(e=>e.kind==='renamed' && e.session===session && e.title==='Renamed thread'));
     assert.equal(await pid(),first);

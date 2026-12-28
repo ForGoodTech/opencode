@@ -16,6 +16,7 @@ for (const [path, methods] of Object.entries({
   "/session": ["get", "post"],
   "/session/{sessionID}/message": ["get", "post"],
   "/session/{sessionID}": ["get", "patch", "delete"],
+  "/session/{sessionID}/message/{messageID}": ["delete"],
   "/session/{sessionID}/abort": ["post"],
 })) {
   for (const method of methods) assert.ok(api.paths[path]?.[method], method + " " + path)
