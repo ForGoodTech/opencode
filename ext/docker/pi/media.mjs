@@ -16,9 +16,15 @@ const output = {video:['-an','-vf','fps=15,scale=960:540:force_original_aspect_r
     '-tune','zerolatency','-g','15','-bf','0','-x264-params','repeat-headers=1:scenecut=0'],
     audio:['-vn','-c:a','libopus','-ar','48000','-ac','2','-application','lowdelay']};
 
+// Keep this source identical to the default Codex idle frame.
+export const idle = 'color=c=0x0c192e:s=960x540:r=15,'+
+    'drawbox=x=iw*0.46:y=ih*0.345:w=iw*0.08:h=ih*0.007:c=0x51dfce:t=fill,'+
+    'drawtext=text=SurestInfo:fontcolor=white:fontsize=h/11:x=(w-tw)/2:y=h*0.405,'+
+    'drawtext=text=Waiting for presentation:fontcolor=0xb7cde7:fontsize=h/26:x=(w-tw)/2:y=h*0.57';
+
 function source(track,mode,path) {
     if (track==='video') {
-        if (mode==='idle') return ['-re','-f','lavfi','-i','color=c=0x0c192e:s=960x540:r=15,drawtext=text=SurestInfo:fontcolor=white:fontsize=48:x=(w-tw)/2:y=(h-th)/2'];
+        if (mode==='idle') return ['-re','-f','lavfi','-i',idle];
         if (mode==='desktop') return ['-f','x11grab','-framerate','15','-video_size','960x540','-i',process.env.DISPLAY];
     } else if (mode==='monitor') return ['-f','pulse','-i','surest.monitor'];
     if (mode!=='loop' || typeof path!=='string' || !path.startsWith('uploads/') ||
