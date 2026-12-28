@@ -1,0 +1,127 @@
+// Only the runtime owns this directory. Never replace a pre-existing user
+// folder, follow workspace links or write the project's root AGENTS.md.
+import * as fs from 'node:fs';
+import {randomUUID} from 'node:crypto';
+import {join} from 'node:path';
+
+export class Refusal extends Error {}
+export function requireValue(value, message) {
+    if (!value) throw new Refusal(message);
+}
+
+export function roster(input) {
+    requireValue(typeof input?.masterSpecification==='string' && Array.isArray(input.teamMembers)
+        && input.teamMembers.length<=16, 'Use a specification with at most 16 agents.');
+    const ids = new Set();
+    const folders = new Set();
+    const members = input.teamMembers.map(item=>{
+        requireValue(typeof item?.name==='string' && typeof item.workspaceName==='string' &&
+            (item.execution===undefined || (item.execution && typeof item.execution==='object')),
+            'Each agent needs a name and a workspace.');
+        const {id,name,workspaceName,state,execution={}} = item;
+        const folder = workspaceName.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'');
+        requireValue(typeof id==='string' && /^[a-zA-Z0-9-]{1,64}$/.test(id) && !ids.has(id)
+            && name.trim() && folder && folder.length<=80 && !folders.has(folder)
+            && ['draft','paused','enabled'].includes(state),'Use unique agent IDs and folders, names and valid agent states.');
+        ids.add(id);
+        folders.add(folder);
+        const {intervalSeconds=null,timeoutSeconds=1200,mutation='data-only',publisher=false} = execution;
+        requireValue(intervalSeconds===null || (Number.isInteger(intervalSeconds) && intervalSeconds>=1 && intervalSeconds<=31536000),
+            'Choose a repeat interval between one second and one year.');
+        requireValue(Number.isInteger(timeoutSeconds) && timeoutSeconds>=1 && timeoutSeconds<=86400,
+            'Choose a timeout between one second and one day.');
+        requireValue(!publisher && mutation==='data-only','OpenCode Team supports report outputs only. Disable application publishing and select data-only.');
+        const fields = {id,name,workspaceName,state,workspacePath:'team/workspaces/'+folder,
+            execution:{intervalSeconds,timeoutSeconds,mutation,publisher}};
+        for (const key of ['role','subSpecification','periodicity','agentsMdSpecific','humanNotes']) {
+            requireValue(typeof (item[key]??'')==='string','Invalid agent instructions.');
+            fields[key] = item[key]??'';
+        }
+        return fields;
+    });
+    return {masterSpecification:input.masterSpecification,teamMembers:members};
+}
+
+const marker = '.surestinfo-opencode.json';
+const info = file=>fs.lstatSync(file,{throwIfNoEntry:false});
+function read(file) {
+    const stat = info(file);
+    requireValue(stat?.isFile() && stat.nlink===1 && stat.size<=2*1024*1024,'Unsafe or oversized Team file.');
+    return fs.readFileSync(file,'utf8');
+}
+function write(file,data) {
+    const tmp = file+'.'+randomUUID();
+    fs.writeFileSync(tmp,data,{flag:'wx',mode:0o600});
+    fs.renameSync(tmp,file);
+}
+function directory(path) {
+    if (!info(path)) fs.mkdirSync(path,{mode:0o700});
+    requireValue(info(path).isDirectory(),'Team directories cannot be links.');
+    return path;
+}
+
+export function store(project) {
+    const root = join(project,'team');
+    const file = join(root,marker);
+    const work = join(root,'workspaces');
+    function owned() {
+        requireValue(info(root)?.isDirectory() && info(file)?.isFile(),
+            'This project already contains an unmanaged team folder. Move it before saving a Team.');
+    }
+    function workspace(member) {
+        owned();
+        directory(work);
+        return directory(join(project,member.workspacePath));
+    }
+    function load() {
+        if (!info(root)) return;
+        owned();
+        const state = JSON.parse(read(file));
+        const saved = roster(state.roster);
+        return {...state,roster:saved};
+    }
+    function persist(state) {
+        owned();
+        write(file,JSON.stringify(state));
+    }
+    function save(state,previous) {
+        if (!previous) {
+            requireValue(!info(root),'The team folder already exists.');
+            fs.mkdirSync(root,{mode:0o700});
+            write(file,JSON.stringify(state));
+        }
+        owned();
+        directory(work);
+        const keep = new Set();
+        for (const member of state.roster.teamMembers) {
+            const path = workspace(member);
+            keep.add(member.workspacePath);
+            const target = join(path,'AGENTS.md');
+            const start = '<!-- surestinfo-opencode-member:start -->';
+            const end = '<!-- surestinfo-opencode-member:end -->';
+            const before = info(target) ? read(target) : '';
+            const notes = before.replace(/<!-- surestinfo-opencode-member:start -->[\s\S]*?<!-- surestinfo-opencode-member:end -->\n?/g,'');
+            const body = [state.roster.masterSpecification,member.name,member.role,member.subSpecification,
+                member.agentsMdSpecific,member.humanNotes].filter(Boolean).join('\n\n').replaceAll('<!-- surestinfo-opencode-member:', '&lt;!-- surestinfo-opencode-member:');
+            write(target,[start,body,end,notes].join('\n'));
+        }
+        persist(state);
+        for (const member of previous?.roster.teamMembers||[]) {
+            if (!keep.has(member.workspacePath)) fs.rmSync(join(project,member.workspacePath),{recursive:true,force:true});
+        }
+    }
+    function output(member,markdown) {
+        write(join(workspace(member),'result.md'),markdown);
+    }
+    function report(markdown) {
+        owned();
+        write(join(root,'report.md'),markdown);
+    }
+    function remove() {
+        owned();
+        const trash = join(project,'.removed-team-'+randomUUID());
+        fs.renameSync(root,trash);
+        fs.rmSync(trash,{recursive:true,force:true});
+    }
+    return {load,persist,save,output,report,remove};
+}

@@ -17,11 +17,13 @@ const start = name=>spawn(process.execPath, [fileURLToPath(new URL('../docker/pi
     {env, cwd:home, stdio:['pipe','pipe','inherit']});
 let count = 0;
 let received = false;
+let teamTools;
 const pixel = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
 const mock = createServer(async (req,res)=>{
     let input='';
     for await (const chunk of req) input+=chunk;
-    const {model} = JSON.parse(input);
+    const {model,tools} = JSON.parse(input);
+    if (input.includes('Perform only this Team member')) teamTools = tools || [];
     count++;
     if (input.includes(pixel)) received = true;
     if (model==='empty') {
@@ -86,6 +88,24 @@ try {
     assert.equal(list.find(e=>e.kind==='runtime').files,true);
     const first = await pid();
     const request={type:'oc.prompt',text:'hello',model:'test/empty'};
+    async function action(action,fields={}) {
+        const frames=await run({type:'oc.team',project:'demo',action,...fields});
+        return JSON.parse(frames.filter(e=>e.kind==='team').map(e=>e.text).join(''));
+    }
+    assert.equal(list.find(e=>e.kind==='runtime').team,true);
+    const roster={masterSpecification:'Write a greeting',teamMembers:[{
+        id:'first',name:'Author',workspaceName:'author',state:'enabled',subSpecification:'Say hello'
+    }]};
+    const saved=await action('save',{text:JSON.stringify(roster),version:'empty'});
+    assert.ok(saved.version);
+    assert.equal(count,0);
+    const test=await action('test',{text:'first',version:saved.version});
+    assert.equal(test.data?.status,'completed',JSON.stringify(test));
+    assert.equal(test.data.summary,'Hello again');
+    assert.deepEqual(teamTools?.map(t=>t.function.name),[]);
+    assert.equal(await readFile(join(home,'team/workspaces/author/result.md'),'utf8'),'Hello again');
+    assert.ok(!(await run({type:'oc.list'})).some(e=>e.kind==='session'));
+    assert.equal((await action('delete',{version:saved.version})).version,'empty');
     const failed=await run(request);
     assert.ok(failed.some(e=>e.code==='balance'));
     const session=failed.find(e=>e.kind==='created').session;

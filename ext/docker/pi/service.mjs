@@ -8,6 +8,8 @@ import { createServer } from 'node:net';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 import { execute } from './api.mjs';
+import {Refusal} from './team-store.mjs';
+import {team} from './team.mjs';
 import { prepare } from './config.mjs';
 
 const base = 'http://127.0.0.1:4096';
@@ -15,6 +17,7 @@ let headers;
 let server;
 let current;
 let busy = false;
+let teamSession;
 
 async function healthy() {
     if (!server || server.exitCode !== null || server.signalCode !== null) return false;
@@ -62,6 +65,48 @@ async function ready(options, signal) {
     throw Error('startup');
 }
 
+// Native Team sessions use the selected model and a deny-all tool policy.
+// Only the coordinator writes reports. Never expose raw server failures.
+async function ask({model,options},text,signal) {
+    await ready(options,signal);
+    let answer = '';
+    let fault;
+    try {
+        await execute(base,{type:'oc.prompt',agent:'surestinfo-team',text},model,event=>{
+            if (event.kind==='created') teamSession=event.session;
+            if (event.kind==='text') answer+=event.text;
+            if (event.kind==='fault') fault=event.code;
+        },{headers,signal,team:true});
+        if (fault) throw new Refusal(['balance','402'].includes(fault)
+            ? 'Provider balance is empty (HTTP 402). Check billing before retrying.'
+            : 'OpenCode could not complete this task. Check the selected model and provider.');
+        return answer.slice(0,24000);
+    } catch(error) {
+        if (error.message==='abort failed') await stop();
+        throw error;
+    } finally {
+        if (teamSession) await fetch(base+'/session/'+encodeURIComponent(teamSession),{
+            method:'DELETE',headers,signal:AbortSignal.timeout(3000)
+        }).then(res=>res.body?.cancel()).catch(()=>{});
+        teamSession=undefined;
+    }
+}
+
+const coordinator = team(process.cwd(),ask,()=>!busy);
+const clock = setInterval(()=>coordinator.tick().catch(()=>coordinator.stop()),500);
+clock.unref();
+
+async function command(request,config,signal,emit) {
+    let reply;
+    try { reply = await coordinator.handle(request,config,signal); }
+    catch(error) {
+        reply = {error:error instanceof Refusal ? error.message :
+            'Team action failed. Refresh status and check the project storage before retrying.'};
+    }
+    const chars = Array.from(JSON.stringify(reply));
+    for (let i=0; i<chars.length; i+=1600) emit({kind:'team',text:chars.slice(i,i+1600).join('')});
+}
+
 async function serve(line, emit, signal) {
     if (busy) return emit({kind:'fault', code:'busy'});
     busy = true;
@@ -69,13 +114,29 @@ async function serve(line, emit, signal) {
     try {
         const input = JSON.parse(line);
         const {model, models, options} = prepare(input);
+        // Session rules reject execution. The native agent rules additionally
+        // remove tools from the model request, even when chat allows them.
+        options.agent = {...options.agent,'surestinfo-team':{
+            mode:'subagent',hidden:true,permission:{'*':'deny'}
+        }};
+        if (input.request.type==='oc.team') {
+            await command(input.request,{model,options},signal,emit);
+            return;
+        }
+        if (coordinator.running && (input.request.type!=='oc.list' || current!==JSON.stringify(options))) {
+            return emit({kind:'fault',code:'busy'});
+        }
         stage = 'startup';
         const reused = await ready(options, signal);
         signal.throwIfAborted();
-        emit({kind:'runtime', state:'running', reused, workspace:true, files:true});
+        emit({kind:'runtime', state:'running', reused, workspace:true, files:true, team:true});
         if (input.request.type === 'oc.list') emit({kind:'models', models});
         stage = 'request';
-        await execute(base, input.request, model, emit, {headers, signal});
+        await execute(base, input.request, model, frame=>{
+            // A reconnect can list threads while a scheduled member runs.
+            if (frame.kind==='session' && frame.session===teamSession) return;
+            emit(frame);
+        }, {headers, signal});
     } catch (err) {
         if (err.message === 'abort failed') await stop();
         const code = signal.aborted ? 'cancelled' : stage;
@@ -104,6 +165,8 @@ const listener = createServer(socket=>{
 });
 listener.listen(tmpdir()+'/surestinfo-opencode.sock');
 process.once('SIGTERM', async ()=>{
+    clearInterval(clock);
+    coordinator.stop();
     listener.close();
     await stop();
     process.exit(0);
