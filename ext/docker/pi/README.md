@@ -6,9 +6,29 @@ limited to the bridge. The image installs the pinned upstream CLI release.
 
 ## Managed service
 
-The image label `com.surestinfo.opencode.service=2` identifies support for
-`node /opt/surestinfo/service.mjs` as the container entrypoint. The gateway
-uses Docker exec to run `node /opt/surestinfo/client.mjs` with a private
+The image label `com.surestinfo.opencode.service=3` identifies the persistent
+multi-project layout. Rebuild the gateway and runtime together. The gateway
+keeps one container per Agent, Human and environment. A Docker volume at
+`/workspaces` holds separate homes, native databases and Team state. The
+first open of a legacy project copies its previous home from a read-only
+mount in a temporary offline helper. The source is retained as a backup.
+
+The container starts with a non-root lifetime process. Only the gateway runs
+`python3 -I /opt/surestinfo/workspace.py` via root Docker exec. Its fixed
+operations allocate private homes and numeric identities, list and select
+projects, import old homes and delete a confirmed project. The managed
+container drops all capabilities except CHOWN, DAC_OVERRIDE and KILL for
+these operations. All project code runs without effective capabilities.
+
+The gateway launches `service.mjs` under the project UID with private HOME,
+TMPDIR, display, PulseAudio socket and authenticated loopback port. A switch
+releases the old media senders and viewer, leaving background work running.
+The two most recent workers stay warm. Older idle workers can exit unless
+they have pending or scheduled work or separate project processes. Resource
+limits apply to the whole user container. Only the active worker can use
+the saved connection bridge. A full power-off stops all projects.
+
+For each request the gateway uses Docker exec to run `node /opt/surestinfo/client.mjs` with a private
 stdin/stdout stream for each request. Write a single JSON line with request
 and config fields. Keep stdin open for an optional second line containing
 `cancel`. A completed exchange ends with a done event. A fault before done
@@ -41,7 +61,7 @@ support. After the initial list, docker exec runs `platform.mjs PROJECT` for
 the connected viewer. The private stream expires after 90 seconds without
 a gateway heartbeat. Losing it leaves the project service running.
 
-Build the gateway and runtime together. Service version 2 uses Docker exec
+Build the gateway and runtime together. Service version 3 uses Docker exec
 for app revisions, events, media status and control. FFmpeg sends H.264 and
 Opus directly to the gateway over the private Docker bridge using
 `APP_SERVER_APP_SURFACE_RTP_URL` and `APP_SERVER_APP_SURFACE_AUDIO_RTP_URL`.
@@ -126,7 +146,7 @@ saving, deleting, testing, reporting or starting work. Status, pause, meta
 and results are independent of the editor version.
 
 The service owns `team/.surestinfo-opencode.json`, member workspaces and
-`team/report.md` in the project volume. A pre-existing unmanaged team
+`team/report.md` in the project home. A pre-existing unmanaged team
 directory prevents adoption or deletion. Save regenerates only the managed
 part of member instructions and leaves the project AGENTS.md alone.
 Removing members and saving deletes their obsolete workspaces.
@@ -179,5 +199,6 @@ single-request gateways can keep using this mode.
 Both modes require operator-provisioned OpenCode options including the
 default model and optional allowedModels list. Keep these private. Never
 publish the native server port or mount the Docker socket in the runtime.
-Use a writable /home/node volume per Agent, Human and project and writable
-temporary storage. The project lives in /home/node/project.
+Single-request mode retains its separate /home/node volume per Agent, Human
+and project. Managed workers use /workspaces/<name>/home/project. Use the
+working directory and HOME instead of embedding absolute paths.

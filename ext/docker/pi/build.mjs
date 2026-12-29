@@ -1,5 +1,5 @@
 // Avoid copying OpenCode configuration and server passwords into child
-// process environments. The project container remains the trust boundary.
+// process environments. The user container remains the trust boundary.
 export default async function build() {
     return {
         'shell.env': async (_,output)=>{

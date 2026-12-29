@@ -1,6 +1,8 @@
 import {fileURLToPath} from 'node:url';
 import { tmpdir } from 'node:os';
-// One authenticated native server per project container. Docker exec is the
+import {idle} from './idle.mjs';
+import {rmSync} from 'node:fs';
+// One authenticated native server per project home. Docker exec is the
 // only ingress. No ports or configuration files are exposed to the host.
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -20,7 +22,8 @@ const platform = process.env.SURESTINFO_PLATFORM==='1';
 const connections = platform && process.env.SURESTINFO_CONNECTIONS==='1';
 const writes = platform && process.env.SURESTINFO_APP_WRITES==='1';
 const project = writes && process.env.SURESTINFO_PROJECT_BUILD==='1';
-const base = 'http://127.0.0.1:4096';
+const port = process.env.SURESTINFO_PORT || '4096';
+const base = 'http://127.0.0.1:'+port;
 let headers;
 let server;
 let current;
@@ -58,7 +61,7 @@ async function ready(options, signal) {
     current = config;
     const password = randomBytes(32).toString('hex');
     headers = {authorization:'Basic '+Buffer.from('opencode:'+password).toString('base64')};
-    server = spawn('opencode', ['serve','--hostname','127.0.0.1','--port','4096'], {
+    server = spawn('opencode', ['serve','--hostname','127.0.0.1','--port',port], {
         env:{...process.env, OPENCODE_SERVER_USERNAME:'opencode', OPENCODE_SERVER_PASSWORD:password,
             OPENCODE_CONFIG_CONTENT:config}, stdio:'ignore', detached:true
     });
@@ -182,6 +185,11 @@ async function serve(line, emit, signal) {
 }
 
 process.umask(0o077);
+// The managed launcher holds this UID's exclusive lock. A hard worker
+// failure can leave behind socket names that prevent a fresh listener.
+if (process.env.SURESTINFO_PORT) {
+    for (const file of ['opencode-media.sock','surestinfo-opencode.sock']) rmSync(tmpdir()+'/'+file,{force:true});
+}
 const pictures = writes && process.env.SURESTINFO_IMAGES==='1' ? await images() : null;
 const shutdown = platform ? media() : null;
 const listener = createServer(socket=>{
@@ -202,11 +210,17 @@ const listener = createServer(socket=>{
     });
 });
 listener.listen(tmpdir()+'/surestinfo-opencode.sock');
-process.once('SIGTERM', async ()=>{
+if (process.env.SURESTINFO_PORT) {
+    setInterval(()=>{
+        if (!busy && !coordinator.running && !coordinator.scheduled && idle(server?.pid)) close();
+    },5000).unref();
+}
+process.once('SIGTERM',close);
+async function close() {
     clearInterval(clock);
     coordinator.stop();
     listener.close();
     await shutdown?.();
     await stop();
     process.exit(0);
-});
+}
