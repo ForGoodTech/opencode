@@ -47,7 +47,7 @@ try {
     await run({type:'oc.prompt',model:'unknown/model',text:'test'},false);
     const events = await run({type:'oc.prompt',model:'test/local',text:'test'});
     const session = events.find(e=>e.kind==='created').session;
-    assert.ok(events.some(e=>e.kind==='delta'));
+    assert.ok(events.some(e=>e.kind==='activity' && e.sequence>0));
     assert.equal(events.find(e=>e.kind==='text').text,'Hello world!');
     assert.ok((await run({type:'oc.list'})).some(e=>e.session===session));
     await run({type:'oc.prompt',session,text:'continue'});

@@ -158,6 +158,18 @@ the attachment count without returning the image data.
 Run `node examples/team.test.mjs`, `node examples/files.test.mjs` and `node examples/service.test.mjs`
 from `ext` on Linux. The service test uses the pinned CLI and a local provider.
 
+### Turn events and history
+
+`turns.mjs` correlates native events with the current session, user message
+and its assistant replies. The event sequence counts text, tool, step and
+reasoning activity before batching. Only the count crosses the channel
+during generation. Public commentary and fixed tool descriptions follow
+the final marker as separate `intermediate` frames. Long entries use
+`continued` chunks. The answer uses `text` frames. A successful gateway
+`oc.end` commits the turn. The same grouping applies to completed history.
+Private reasoning, tool payloads and provider metadata stay in the runtime.
+Update the gateway together with this image so it accepts both new frame types.
+
 ## Single request compatibility
 
 The default entrypoint still accepts one JSON object on stdin until EOF,
