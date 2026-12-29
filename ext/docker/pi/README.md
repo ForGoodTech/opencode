@@ -6,7 +6,7 @@ limited to the bridge. The image installs the pinned upstream CLI release.
 
 ## Managed service
 
-The image label `com.surestinfo.opencode.service=1` identifies support for
+The image label `com.surestinfo.opencode.service=2` identifies support for
 `node /opt/surestinfo/service.mjs` as the container entrypoint. The gateway
 uses Docker exec to run `node /opt/surestinfo/client.mjs` with a private
 stdin/stdout stream for each request. Write a single JSON line with request
@@ -40,6 +40,15 @@ Persistent gateways set `SURESTINFO_PLATFORM=1` to advertise app and media
 support. After the initial list, docker exec runs `platform.mjs PROJECT` for
 the connected viewer. The private stream expires after 90 seconds without
 a gateway heartbeat. Losing it leaves the project service running.
+
+Build the gateway and runtime together. Service version 2 uses Docker exec
+for app revisions, events, media status and control. FFmpeg sends H.264 and
+Opus directly to the gateway over the private Docker bridge using
+`APP_SERVER_APP_SURFACE_RTP_URL` and `APP_SERVER_APP_SURFACE_AUDIO_RTP_URL`.
+The gateway sets both destinations at launch and registers the verified
+runtime IP while the user is subscribed. No UDP host port is required.
+Paired movie playback uses one clock. Switching just one track of a pair
+restarts the other track from the same file as an independent sender.
 
 The mirror validates UTF-8 text below `app-surface/`, reads each path
 through pinned directory descriptors, and sends independent SHA-256 shell

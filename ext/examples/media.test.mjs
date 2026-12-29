@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import {createSocket} from 'node:dgram';
+import {once} from 'node:events';
 import {createConnection} from 'node:net';
 import {createInterface} from 'node:readline';
 import {writeFileSync,mkdtempSync,rmSync,mkdirSync} from 'node:fs';
@@ -15,17 +17,29 @@ const stop = media(100);
 let client = createConnection(endpoint);
 const send = value=>client.write(JSON.stringify(value)+'\n');
 const packets = {video:0,audio:0};
+const sources={video:new Set(),audio:new Set()};
+const sockets=[];
+for (const key of Object.keys(packets)) {
+    const socket=createSocket('udp4');
+    sockets.push(socket);
+    socket.bind(0,'127.0.0.1');
+    await once(socket,'listening');
+    socket.on('message',(bytes,from)=>{
+        assert.equal(bytes[0]>>6,2);
+        assert.ok(bytes.length>=12 && bytes.length<=1200);
+        packets[key]++;
+        sources[key].add(from.port);
+    });
+    const name=key==='video' ? 'APP_SERVER_APP_SURFACE_RTP_URL' : 'APP_SERVER_APP_SURFACE_AUDIO_RTP_URL';
+    process.env[name]='rtp://127.0.0.1:'+socket.address().port+'?pkt_size=1200';
+}
 let state,failed=false;
 function listen() {createInterface({input:client}).on('error',()=>client.destroy()).on('line',line=>{
     const frame=JSON.parse(line);
-    if (frame.kind==='media') {
-        if (frame.error) failed=true;
-        else state=frame;
-    } else {
-        const bytes=Buffer.from(frame.packet,'base64');
-        assert.equal(bytes[0]>>6,2);
-        packets[frame.kind]++;
-    }
+    assert.equal(frame.kind,'media');
+    assert.ok(!('packet' in frame));
+    if (frame.error) failed=true;
+    else state=frame;
 });}
 listen();
 async function until(ok) {
@@ -72,10 +86,15 @@ try {
     await until(()=>state.video==='idle' && packets.audio>before+12);
     assert.equal(state.audio,'loop');
     assert.equal(state.paired,false);
-    console.log('Loopback RTP, paired playback, reconnect and independent switching passed');
+    for (const set of Object.values(sources)) set.clear();
+    const split={...packets};
+    await until(()=>packets.audio>split.audio+20 && packets.video>split.video+20);
+    for (const set of Object.values(sources)) assert.equal(set.size,1);
+    console.log('Direct RTP, paired playback, reconnect and independent switching passed');
 } finally {
     client.destroy();
     await stop();
+    for (const socket of sockets) socket.close();
     process.chdir(cwd);
     rmSync(tmp,{recursive:true,force:true});
 }
