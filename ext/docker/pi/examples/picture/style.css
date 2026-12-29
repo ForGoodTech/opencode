@@ -1,0 +1,7 @@
+body { margin:0; background:#101418; color:#eef6ff; font:15px system-ui }
+main { height:100dvh; display:grid; grid-template-rows:minmax(0,1fr) auto }
+img { width:100%; height:100%; object-fit:contain }
+footer { display:flex; align-items:center; justify-content:center; padding:12px; gap:10px; flex-wrap:wrap }
+button { font:inherit; background:#264257; color:inherit; border:1px solid #678398; border-radius:8px; padding:9px 16px; cursor:pointer }
+button:hover { background:#355975 }
+output:empty { display:none }

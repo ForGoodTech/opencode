@@ -1,3 +1,4 @@
+import {fileURLToPath} from 'node:url';
 import { tmpdir } from 'node:os';
 // One authenticated native server per project container. Docker exec is the
 // only ingress. No ports or configuration files are exposed to the host.
@@ -10,8 +11,15 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { execute } from './api.mjs';
 import {Refusal} from './team-store.mjs';
 import {team} from './team.mjs';
+import {images} from './image.mjs';
+import {media} from './media.mjs';
+import {capturePresentation,presentationFile} from './presentation.mjs';
 import { prepare } from './config.mjs';
 
+const platform = process.env.SURESTINFO_PLATFORM==='1';
+const connections = platform && process.env.SURESTINFO_CONNECTIONS==='1';
+const writes = platform && process.env.SURESTINFO_APP_WRITES==='1';
+const project = writes && process.env.SURESTINFO_PROJECT_BUILD==='1';
 const base = 'http://127.0.0.1:4096';
 let headers;
 let server;
@@ -114,6 +122,24 @@ async function serve(line, emit, signal) {
     try {
         const input = JSON.parse(line);
         const {model, models, options} = prepare(input);
+        if (platform) {
+            options.instructions = [...(options.instructions||[]),fileURLToPath(new URL('./runtime.md',import.meta.url))];
+            if (writes && options.permission.edit===undefined && !options.agent?.build?.permission) {
+                const full = project && options.permission.bash===undefined &&
+                    input.config.permission?.['*']===undefined && !options.tools && !options.agent?.build?.tools;
+                if (full) options.instructions.push(fileURLToPath(new URL('./project.md',import.meta.url)));
+                options.plugin = [...(options.plugin||[]),new URL(full?'./build.mjs':'./scoped.mjs',import.meta.url).href];
+                options.agent = {...options.agent,build:{...options.agent?.build,permission:{
+                    // 1.2.27 filters GPT's apply_patch separately from write/edit.
+                    // The patch tool then checks every changed path against edit.
+                    ...(options.permission.apply_patch===undefined ? {apply_patch:'allow'} : {}),
+                    ...(full ? {bash:'allow',external_directory:{'/opt/surestinfo/examples/*':'allow'}} : {}),
+                    edit:full ? 'allow' : {'*':'deny','app-surface/*':'allow',[process.cwd().slice(1)+'/app-surface/*']:'allow',
+                        [presentationFile]:'allow',[process.cwd().slice(1)+'/'+presentationFile]:'allow'}
+                }}};
+                pictures?.configure(options,input.request,signal);
+            }
+        }
         // Session rules reject execution. The native agent rules additionally
         // remove tools from the model request, even when chat allows them.
         options.agent = {...options.agent,'surestinfo-team':{
@@ -129,24 +155,35 @@ async function serve(line, emit, signal) {
         stage = 'startup';
         const reused = await ready(options, signal);
         signal.throwIfAborted();
-        emit({kind:'runtime', state:'running', reused, workspace:true, files:true, team:true});
+        emit({kind:'runtime', state:'running', reused, workspace:true, files:true, team:true, rewind:true, platform, events:platform, connections, writes});
         if (input.request.type === 'oc.list') emit({kind:'models', models});
         stage = 'request';
+        const present=platform && writes && input.request.type==='oc.prompt' && input.request.agent==='build'
+            ? capturePresentation() : null;
+        let failed=false;
         await execute(base, input.request, model, frame=>{
+            if (frame.kind==='fault') failed=true;
             // A reconnect can list threads while a scheduled member runs.
             if (frame.kind==='session' && frame.session===teamSession) return;
             emit(frame);
         }, {headers, signal});
+        if (present && !failed && !signal.aborted) {
+            stage='presentation';
+            await present();
+        }
     } catch (err) {
         if (err.message === 'abort failed') await stop();
         const code = signal.aborted ? 'cancelled' : stage;
         emit({kind:'fault', code});
     } finally {
+        pictures?.reset();
         busy = false;
     }
 }
 
 process.umask(0o077);
+const pictures = writes && process.env.SURESTINFO_IMAGES==='1' ? await images() : null;
+const shutdown = platform ? media() : null;
 const listener = createServer(socket=>{
     socket.on('error', ()=>{});
     const emit = obj=>{
@@ -154,6 +191,7 @@ const listener = createServer(socket=>{
     };
     const controller = new AbortController();
     const lines = createInterface({input:socket});
+    lines.on('error',()=>socket.destroy());
     lines.once('line', line=>{
         const timer = setTimeout(()=>controller.abort(), 20*60*1000);
         lines.on('line', next=>{ if (next === 'cancel') controller.abort(); });
@@ -168,6 +206,7 @@ process.once('SIGTERM', async ()=>{
     clearInterval(clock);
     coordinator.stop();
     listener.close();
+    await shutdown?.();
     await stop();
     process.exit(0);
 });

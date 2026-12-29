@@ -6,7 +6,7 @@ limited to the bridge. The image installs the pinned upstream CLI release.
 
 ## Managed service
 
-The image label `com.surestinfo.opencode.service=1` identifies support for
+The image label `com.surestinfo.opencode.service=2` identifies support for
 `node /opt/surestinfo/service.mjs` as the container entrypoint. The gateway
 uses Docker exec to run `node /opt/surestinfo/client.mjs` with a private
 stdin/stdout stream for each request. Write a single JSON line with request
@@ -29,7 +29,92 @@ plan or build agent. Session listings include the creation time in seconds,
 and history groups native text parts by message. The managed gateway can
 rename a session with oc.rename and delete one with oc.delete. Deletion
 includes native child sessions. The adapter checks that the session is
-absent before acknowledging deletion.
+absent before acknowledging deletion. With rewind support, oc.rewind checks
+the selected user message ID and the last native message ID, then deletes
+the selected turn and newer messages in reverse order. It does not roll back
+project files. On interruption reload the thread before attempting another edit.
+
+### Platform subscription
+
+Persistent gateways set `SURESTINFO_PLATFORM=1` to advertise app and media
+support. After the initial list, docker exec runs `platform.mjs PROJECT` for
+the connected viewer. The private stream expires after 90 seconds without
+a gateway heartbeat. Losing it leaves the project service running.
+
+Build the gateway and runtime together. Service version 2 uses Docker exec
+for app revisions, events, media status and control. FFmpeg sends H.264 and
+Opus directly to the gateway over the private Docker bridge using
+`APP_SERVER_APP_SURFACE_RTP_URL` and `APP_SERVER_APP_SURFACE_AUDIO_RTP_URL`.
+The gateway sets both destinations at launch and registers the verified
+runtime IP while the user is subscribed. No UDP host port is required.
+Paired movie playback uses one clock. Switching just one track of a pair
+restarts the other track from the same file as an independent sender.
+
+The mirror validates UTF-8 text below `app-surface/`, reads each path
+through pinned directory descriptors, and sends independent SHA-256 shell
+and state revisions. Invalid files produce a status message. Reconnecting
+or syncing replays both streams. Build can write app files if the gateway
+enables `SURESTINFO_APP_WRITES=1` and operator permissions permit it. The
+Plan and report agents receive no new write permissions.
+
+Scoped Build exposes the 1.2.27 patch editor to GPT models, subject to the
+same edit rules. The local guard rejects compound rename operations because
+that release checks only their source against the edit path rules.
+
+Development gateways may set `SURESTINFO_PROJECT_BUILD=1` alongside
+`SURESTINFO_APP_WRITES=1` for trusted Build sessions. This enables ordinary
+project editing and shell commands when no operator Build, edit or shell
+policy overrides the defaults. The shell hook clears configuration and
+server passwords from the command environment. The container is the trust
+boundary. Never expose this mode to untrusted users or share production keys.
+Plan and Team have no additional grants. The image provides Python, Pillow,
+NumPy, Playwright, FFmpeg and local CPU Kokoro. The pinned dependencies and
+model digests match the workspace video studio. Build downloads them once.
+Pipe speech text to `kokoro narration.wav` or use `--input script.txt`.
+Use `surestinfo-present both loop uploads/movie.mp4` for paired playback.
+
+With automatic writes, the gateway can set `SURESTINFO_IMAGES=1` to add the
+`surestinfo_generate_image` tool. This uses the configured Console provider at
+the exact Console OpenAI endpoint and bills its key. The per-project MCP
+server accepts one generation attempt during an active Build turn. It sends
+the image description to gpt-image-2.5-sunburst and saves a normalized JPEG
+in uploads. With bundle enabled it also prepares a data URL text asset.
+The tool leaves the manifest and app shell alone. The agent writes the app
+and chooses its layout. The optional picture example includes app-owned
+controls using SurestInfoAppSurface.copy(blob) and .download(blob, name).
+These require user activation. Check rendered revisions separately.
+
+The service owns a private X display and PulseAudio sink. A recording requested
+for both tracks uses one FFmpeg input and playback clock. A single-track
+change leaves the other track running. Senders stop 15 seconds after the
+last workspace subscription disconnects.
+Reconnecting resumes the selected sources while the service is alive.
+When scoped Build edits are enabled, the agent can update the project file
+`surestinfo-presentation.json` with a video or audio source on request.
+Only a file changed during a successful Build is applied. Sources can be
+regular files in uploads, desktop or idle for video, and monitor for audio.
+The viewer opens and synchronizes without a manual source picker.
+
+A project process can subscribe to browser interactions by opening the private
+Unix socket `opencode-media.sock` in Node's temporary directory and writing
+`{"action":"events"}` followed by a newline. Wait for `{"kind":"ready"}`.
+Each subsequent JSON line contains `kind` (event), `revision` (the shell
+hash), `name` and `payload`. The listener gets no RTP packets. The gateway
+accepts up to 8192 UTF-8 bytes per event, including its name and payload.
+Events are transient and may be dropped under load. Treat them as untrusted
+input and validate the application schema before updating any state.
+Events do not run commands, select media, persist data or start inference.
+
+With an authorized shell use `surestinfo-present status`, `surestinfo-present video desktop`,
+`surestinfo-present video idle`, `surestinfo-present audio monitor` or
+`surestinfo-present video loop uploads/sample.mp4`. Audio loops use the same
+syntax with `audio`. The viewer receives H.264 and Opus via the authenticated
+gateway. Runtime source status alone cannot confirm playback.
+
+When the gateway mounts a connection socket and helper programs read-only
+at `/run/surestinfo-connections`, use `surestinfo-connection list` from the
+project. Project tool grants are separate from provider authentication.
+The gateway retains the vault and SSH private keys.
 
 ### Team
 
@@ -72,6 +157,18 @@ the attachment count without returning the image data.
 
 Run `node examples/team.test.mjs`, `node examples/files.test.mjs` and `node examples/service.test.mjs`
 from `ext` on Linux. The service test uses the pinned CLI and a local provider.
+
+### Turn events and history
+
+`turns.mjs` correlates native events with the current session, user message
+and its assistant replies. The event sequence counts text, tool, step and
+reasoning activity before batching. Only the count crosses the channel
+during generation. Public commentary and fixed tool descriptions follow
+the final marker as separate `intermediate` frames. Long entries use
+`continued` chunks. The answer uses `text` frames. A successful gateway
+`oc.end` commits the turn. The same grouping applies to completed history.
+Private reasoning, tool payloads and provider metadata stay in the runtime.
+Update the gateway together with this image so it accepts both new frame types.
 
 ## Single request compatibility
 
