@@ -24,7 +24,10 @@ let generated=false;
 let displayed=false;
 let step=0;
 const movie='Please make a short video to match the theme of the card. Present it to the video surface. Use the free Kokoro sound.';
-if (studio) Object.assign(env,{DISPLAY:':'+(process.pid%5000+500),XDG_RUNTIME_DIR:home+'/audio',
+if (studio) Object.assign(env,{
+    APP_SERVER_APP_SURFACE_RTP_URL:'rtp://127.0.0.1:5004?pkt_size=1200',
+    APP_SERVER_APP_SURFACE_AUDIO_RTP_URL:'rtp://127.0.0.1:5006?pkt_size=1200',
+    DISPLAY:':'+(process.pid%5000+500),XDG_RUNTIME_DIR:home+'/audio',
     PULSE_SERVER:'unix:'+home+'/audio/pulse/native',PULSE_SINK:'surest'});
 const render=`import subprocess as sp
 from pathlib import Path

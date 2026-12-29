@@ -16,7 +16,7 @@ const media = createConnection(endpoint);
 media.on('error',()=>emit({kind:'media',error:'Media service unavailable.'}));
 media.on('connect',()=>media.write('{"action":"subscribe"}\n'));
 createInterface({input:media}).on('error',()=>media.destroy()).on('line',line=>{
-    if (process.stdout.writableLength<512*1024 || line.startsWith('{"kind":"media"')) process.stdout.write(line+'\n');
+    if (line.startsWith('{"kind":"media"')) process.stdout.write(line+'\n');
 });
 // A killed Docker client may never close this process's stdin. Expire
 // orphaned subscriptions even if the service and media remain healthy.

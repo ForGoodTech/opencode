@@ -1,7 +1,6 @@
-// One owner per project. Only local loopback packets are relayed to the
-// authenticated docker-exec stream. No exposed UDP ports or IP-based grants.
-import {createSocket} from 'node:dgram';
-import {createServer} from 'node:net';
+// The supervisor owns the encoders. Only status and control use the Unix
+// socket. FFmpeg sends RTP directly to the gateway's registered listeners.
+import {createServer,isIPv4} from 'node:net';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
 import {mkdirSync,realpathSync,fstatSync,openSync,closeSync,constants} from 'node:fs';
@@ -88,9 +87,13 @@ export function media(grace=15000) {
         const audio=streams.get('audio');
         return !!(video?.paired && audio?.paired && video.path===audio.path);
     }
-    // Paired playback uses a single demuxer and clock. Keep the old process
-    // while either track still needs it. A new selection gets its own socket
-    // so late packets and the retired half of a pair cannot reach the peer.
+    function destination(track) {
+        const name=track==='video' ? 'APP_SERVER_APP_SURFACE_RTP_URL' : 'APP_SERVER_APP_SURFACE_AUDIO_RTP_URL';
+        const url=process.env[name];
+        const match=/^rtp:\/\/([0-9.]+):([1-9][0-9]{0,4})\?pkt_size=1200$/.exec(url);
+        if (!match || !isIPv4(match[1]) || Number(match[2])>65535) throw Error('Invalid RTP destination');
+        return url;
+    }
     async function release(tracks) {
         const previous=new Set();
         for (const track of tracks) {
@@ -106,39 +109,34 @@ export function media(grace=15000) {
         const tracks=both ? ['video','audio'] : [track];
         if (closed || !tracks.every(key=>streams.has(key))) throw Error();
         const input=source(track,mode,path);
-        const sockets=[];
-        const cleanup=()=>sockets.forEach(socket=>socket.close());
         let child;
         try {
             if (mode==='loop') await Promise.all(tracks.map(key=>verify(key,input)));
             const args=mode==='loop' ? ['-re','-stream_loop','-1',...input.args] : input;
             for (const key of tracks) {
-                const socket=createSocket('udp4');
-                sockets.push(socket);
-                socket.bind(0,'127.0.0.1');
-                await once(socket,'listening');
-                socket.on('message',(packet,from)=>{
-                    if (!child || streams.get(key).child!==child || packet.length>1500 || packet.length<12) return;
-                    for (const client of clients) {
-                        if (client.writableLength<512*1024) send(client,{kind:key,port:from.port,packet:packet.toString('base64')});
-                    }
-                });
                 if (both) args.push('-map','0:'+key[0]+':0');
                 args.push(...output[key],'-flush_packets','1','-f','rtp',
-                    'rtp://127.0.0.1:'+socket.address().port+'?pkt_size=1200');
+                    destination(key));
             }
-            await release(tracks);
+            // A paired FFmpeg process has two direct outputs. Retire both
+            // before splitting the pair or it would keep sending stale RTP.
+            if (!both && paired() && streams.get(track).child) {
+                const other=track==='video' ? 'audio' : 'video';
+                const remaining=streams.get(other);
+                await release(['video','audio']);
+                if (closed) return;
+                try {await select(other,remaining.mode,remaining.path);}
+                catch {await select(other,defaults[other]);}
+            } else await release(tracks);
             if (closed) return;
             const stdio=mode==='loop' ? ['ignore','ignore','ignore',input.fd] : 'ignore';
             child=spawn('ffmpeg',[...base,...args],{stdio});
         } finally {
-            if (!child) cleanup();
             if (mode==='loop') closeSync(input.fd);
         }
         for (const key of tracks) streams.set(key,{path,mode,child,paired:both});
         child.on('error',()=>{});
         child.once('close',()=>{
-            cleanup();
             const lost=tracks.filter(key=>streams.get(key).child===child);
             if (closed || !lost.length) return;
             for (const key of lost) streams.get(key).mode='unavailable';
