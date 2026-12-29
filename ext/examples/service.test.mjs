@@ -32,7 +32,9 @@ if (studio) Object.assign(env,{
 const render=`import subprocess as sp
 from pathlib import Path
 card=next(Path('uploads').glob('generated-*.jpg'))
-sp.run(['kokoro','voice.wav'],input=b'Happy New Year!',check=True)
+# Exercise the same noexec tmpfs as a gateway launch even when the test
+# CLI wrapper needs an executable project volume.
+sp.run(['env','TMPDIR=/tmp','kokoro','voice.wav'],input=b'Happy New Year!',check=True)
 sp.run(['ffmpeg','-v','error','-loop','1','-i',str(card),'-i','voice.wav',
         '-vf','scale=320:180,fade=in:0:12','-t','3','-pix_fmt','yuv420p','-c:v','libx264','-c:a','aac',
         'uploads/movie.mp4'],check=True)

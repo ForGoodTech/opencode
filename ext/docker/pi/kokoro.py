@@ -1,7 +1,9 @@
 #!/opt/speech/bin/python3
 """Local CPU speech synthesis, accepting a text file or stdin and writing a WAV."""
 import argparse
+import os
 import sys
+import tempfile
 import wave
 from pathlib import Path
 
@@ -26,6 +28,11 @@ def main():
     opts.intra_op_num_threads = 2
     session = ort.InferenceSession(str(models / "kokoro-v1.0.int8.onnx"), opts,
                                    providers=["CPUExecutionProvider"])
+    # Phonemizer loads a private copy of libespeak-ng. Docker mounts
+    # /tmp noexec, so let it create its temporary directory on the
+    # project's writable home volume. Only this helper changes temp roots.
+    if os.statvfs(tempfile.gettempdir()).f_flag & os.ST_NOEXEC:
+        tempfile.tempdir = "/home/node"
     engine = Kokoro.from_session(session, str(models / "voices-v1.0.bin"))
     samples, rate = engine.create(text, voice=args.voice, lang=args.lang, speed=args.speed)
     if rate != 24000 or not samples.size or not np.isfinite(samples).all() or np.max(abs(samples)) < 0.01:
