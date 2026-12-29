@@ -66,7 +66,7 @@ const mock = createServer(async (req,res)=>{
     if (!published && input.includes('Build the viewer sample') && tools?.some(t=>t.function.name==='write')) {
         published=true;
         const args={filePath:join(home,'app-surface/index.html'),content:'<button>Sample</button>'};
-        frames=[[{role:'assistant',tool_calls:[{index:0,id:'app',type:'function',function:{
+        frames=[[{role:'assistant',content:'Preparing the app.'},null],[{tool_calls:[{index:0,id:'app',type:'function',function:{
             name:'write',arguments:JSON.stringify(args)}}]},null],[{},'tool_calls']];
     }
     if (studio && input.includes(movie)) {
@@ -144,7 +144,7 @@ async function run(request, cancel=false) {
     let output='';
     client.stdout.setEncoding('utf8').on('data',chunk=>{
         output+=chunk;
-        if (cancel && output.includes('"kind":"delta"')) {
+        if (cancel && output.includes('"kind":"activity"')) {
             cancel=false;
             client.stdin.write('cancel\n');
         }
@@ -188,6 +188,13 @@ try {
     assert.equal((await action('delete',{version:saved.version})).version,'empty');
     const app=await run({type:'oc.prompt',text:'Build the viewer sample',agent:'build',model:'test/local'});
     assert.ok(published,'Build should expose the scoped write tool');
+    const sequence=app.filter(e=>e.kind==='activity').map(e=>e.sequence);
+    assert.ok(sequence.length && sequence.every((n,i)=>n>(sequence[i-1] || 0)));
+    const updates=events=>events.filter(e=>e.kind==='intermediate').map(e=>e.text);
+    assert.deepEqual(updates(app),['Preparing the app.','File write completed.']);
+    const reopened=await run({type:'oc.history',session:app.find(e=>e.kind==='created').session});
+    assert.deepEqual(updates(reopened),updates(app));
+    assert.equal(reopened.filter(e=>e.role==='assistant').length,1);
     assert.equal(await readFile(join(home,'app-surface/index.html'),'utf8'),'<button>Sample</button>');
     await run({type:'oc.delete',session:app.find(e=>e.kind==='created').session});
     for (const text of studio ? ['Test GPT editor'] : ['Test GPT editor','Test outside','Test move']) {
@@ -226,7 +233,9 @@ try {
     const cancelled=await run({...request,session,model:'test/slow'},true);
     assert.ok(cancelled.some(e=>e.code==='cancelled'));
     assert.ok((await run({...request,session,model:'test/local'})).some(e=>e.text==='Hello again'));
-    assert.ok((await run({type:'oc.history',session})).some(e=>e.text==='Hello again'));
+    const completed=await run({type:'oc.history',session});
+    assert.ok(completed.some(e=>e.text==='Hello again'));
+    assert.equal(completed.filter(e=>e.role==='user').length,2,'hide failed and cancelled prompts');
     assert.ok((await run({type:'oc.list'})).some(e=>e.session===session));
     assert.ok((await run({type:'oc.history',session})).some(e=>e.role==='user' && e.agent==='plan'));
     const {mkdir} = await import('node:fs/promises');
