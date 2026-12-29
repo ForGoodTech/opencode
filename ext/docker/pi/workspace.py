@@ -1,5 +1,6 @@
 """Docker exec only. No listener, model configuration or project code runs as root."""
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -36,6 +37,36 @@ def protect(path, uid):
     os.chown(path, uid, uid)
 
 
+def project_instructions(home, name, uid):
+    # Same business section as the Codex project template. The repository
+    # owns its root instructions. Never replace notes or follow worker links.
+    if name == 'surestinfo-workspace':
+        return
+    text = ("<!-- surestinfo-project-instructions:start -->\n"
+            "## Project business context\n\n"
+            f"Follow the {name} project's human-approved requirements, data sources and acceptance criteria "
+            "in the project notes and referenced documents. Keep additions outside managed sections so they "
+            "survive updates.\n<!-- surestinfo-project-instructions:end -->\n")
+    directory_flags = os.O_DIRECTORY | os.O_NOFOLLOW
+    parent = os.open(home, directory_flags)
+    try:
+        folder = os.open('project', directory_flags, dir_fd=parent)
+    finally:
+        os.close(parent)
+    try:
+        try:
+            fd = os.open('AGENTS.md', os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                         0o600, dir_fd=folder)
+        except FileExistsError:
+            return
+        with os.fdopen(fd, 'w', encoding='utf-8') as output:
+            output.write(text)
+            output.flush()
+            os.fchown(fd, uid, uid)
+    finally:
+        os.close(folder)
+
+
 def copy(source, target, uid):
     # An offline helper mounts only a read-only legacy home and the user
     # volume. Never follow project symlinks, copy devices or reuse hard links.
@@ -70,6 +101,7 @@ def create(path, legacy):
         protect(project, uid)
     if not stat.S_ISDIR(project.lstat().st_mode):
         raise ValueError('invalid project')
+    project_instructions(home, path.name, uid)
     os.chown(home, uid, uid)
     (stage / 'uid').write_text(str(uid))
     # Workers can change permissions inside their home, never on this gate.
@@ -98,7 +130,7 @@ def terminate(uid):
     raise RuntimeError('project still busy')
 
 
-def manage(action, name):
+def manage(action, name='', *args):
     current = json.loads(active.read_text()) if active.exists() else {}
     if action == 'list':
         names = (p.name for p in root.iterdir() if not p.name.startswith('.') and
@@ -130,17 +162,34 @@ def manage(action, name):
         shutil.rmtree(trash)
         shutil.rmtree(runtime / str(uid), ignore_errors=True)
         return True
-    if action != 'open':
+    if action not in ('open', 'new'):
         raise ValueError('action')
-    if not path.exists():
+    fresh = not path.exists()
+    if action == 'new':
+        # Validate the same selection as container.generation() under the
+        # volume lock, in the same Docker exec as the exclusive creation.
+        container, generation, legacy = args
+        epoch = current.get('epoch')
+        if not epoch or hashlib.sha256((container + '\0' + epoch).encode()).hexdigest() != generation:
+            return {'stale': True}
+        if not fresh or name == 'default':
+            return {'duplicate': True}
+        if legacy == 'true' and not marker.exists():
+            return {'legacy': True}
+        outgoing = current
+    if fresh:
         create(path, False)
     uid = int((path / 'uid').read_text())
+    if not fresh:
+        project_instructions(path / 'home', name, uid)
     temp = runtime / str(uid)
     if not temp.exists():
         protect(temp, uid)
     if current.get('project') != name:
         current = dict(project=name, uid=uid, epoch=secrets.token_hex(32), previous=current.get('uid', current.get('previous')))
         write(active, json.dumps(current))
+    if action == 'new':
+        return {'created': current, 'outgoing': outgoing}
     return current
 
 
@@ -148,4 +197,4 @@ if __name__ == '__main__':
     os.umask(0o022)
     with (root / '.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        print(json.dumps(manage(sys.argv[1], sys.argv[2] if len(sys.argv) > 2 else '')))
+        print(json.dumps(manage(*sys.argv[1:])))

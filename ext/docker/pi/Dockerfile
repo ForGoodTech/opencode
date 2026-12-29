@@ -12,7 +12,7 @@ COPY --chmod=0644 speech.lock models.sh /opt/
 RUN python3 -m venv /opt/speech && /opt/speech/bin/pip install --no-cache-dir --only-binary=:all: --require-hashes -r /opt/speech.lock
 RUN bash /opt/models.sh
 ENV PATH="/opt/speech/bin:${PATH}" NODE_PATH=/usr/local/lib/node_modules
-LABEL com.surestinfo.opencode.service="3"
+LABEL com.surestinfo.opencode.service="4"
 COPY --chmod=0755 kokoro.py /opt/kokoro/kokoro.py
 RUN ln -s /opt/kokoro/kokoro.py /usr/local/bin/kokoro
 COPY examples/picture/ /opt/surestinfo/examples/picture/

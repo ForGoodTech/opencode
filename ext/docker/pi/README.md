@@ -6,7 +6,7 @@ limited to the bridge. The image installs the pinned upstream CLI release.
 
 ## Managed service
 
-The image label `com.surestinfo.opencode.service=3` identifies the persistent
+The image label `com.surestinfo.opencode.service=4` identifies the persistent
 multi-project layout. Rebuild the gateway and runtime together. The gateway
 keeps one container per Agent, Human and environment. A Docker volume at
 `/workspaces` holds separate homes, native databases and Team state. The
@@ -19,6 +19,13 @@ operations allocate private homes and numeric identities, list and select
 projects, import old homes and delete a confirmed project. The managed
 container drops all capabilities except CHOWN, DAC_OVERRIDE and KILL for
 these operations. All project code runs without effective capabilities.
+
+The `new` operation checks the current selection, creates a private home
+with the Codex project business template in `AGENTS.md` and selects the
+home under one volume lock. Duplicate or stale requests leave the selection
+alone. Opening an existing home fills in a missing file, preserves human
+notes and skips the repository-managed `surestinfo-workspace` project.
+Creating an empty home requires no native model server or history request.
 
 The gateway launches `service.mjs` under the project UID with private HOME,
 TMPDIR, display, PulseAudio socket and authenticated loopback port. A switch
@@ -61,7 +68,7 @@ support. After the initial list, docker exec runs `platform.mjs PROJECT` for
 the connected viewer. The private stream expires after 90 seconds without
 a gateway heartbeat. Losing it leaves the project service running.
 
-Build the gateway and runtime together. Service version 3 uses Docker exec
+Build the gateway and runtime together. Service version 4 uses Docker exec
 for app revisions, events, media status and control. FFmpeg sends H.264 and
 Opus directly to the gateway over the private Docker bridge using
 `APP_SERVER_APP_SURFACE_RTP_URL` and `APP_SERVER_APP_SURFACE_AUDIO_RTP_URL`.
