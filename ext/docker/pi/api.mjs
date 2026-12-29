@@ -1,3 +1,4 @@
+import {history,observe,reply} from './turns.mjs';
 import {images} from './files.mjs';
 // OpenCode v1 sessions and message parts are native to this runtime.
 // Pass only fixed categories across the boundary. Provider messages can
@@ -23,7 +24,7 @@ export async function execute(base, request, model, emit, {headers, signal, team
     // Bound each frame even for JSON-escaped control characters and emoji.
     function text(kind, value) {
         const chars = Array.from(value);
-        for (let i=0; i<chars.length; i+=1800) emit({kind, text:chars.slice(i,i+1800).join('')});
+        for (let i=0; i<chars.length; i+=1800) emit({kind, text:chars.slice(i,i+1800).join(''),...(kind==='intermediate' && i ? {continued:true} : {})});
     }
     function session(kind, value) {
         emit({kind, session:value.id, title:value.title.slice(0,250), createdAt:Math.floor(value.time.created/1000)});
@@ -61,23 +62,38 @@ export async function execute(base, request, model, emit, {headers, signal, team
         session('created', created);
     }
     const path = '/session/'+encodeURIComponent(id)+'/message';
-    if (request.type === 'oc.history') {
-        for (const {info, parts} of await api(path+'?limit=100')) {
-            const content = parts.filter(part=>part.type === 'text' && !part.synthetic && !part.ignored)
-                .map(part=>part.text).join('\n');
-            const attachments = info.role==='user' ? parts.filter(part=>part.type==='file' && part.mime?.startsWith('image/')).length : 0;
-            if (!content && !attachments) continue;
-            emit({kind:'message', role:info.role, agent:info.agent === 'plan' ? 'plan' : 'build',attachments});
-            text('text', content);
-            if (attachments) text('text','\n\n['+attachments+' image attachment(s) in OpenCode history]');
+    if (request.type === 'oc.rewind') {
+        // OpenCode revert can change files. Delete native messages newest
+        // first, including tool steps, without replaying a prompt or editing files.
+        const recent = () => api(path+'?limit=100');
+        const rows = await recent();
+        const first = rows.findIndex(({info})=>info.role==='user' && info.id===request.turnId);
+        if (first<0 || rows.at(-1).info.id!==request.tailId ||
+            rows.slice(first).some(({info})=>info.sessionID!==id || !/^msg_[a-zA-Z0-9_-]+$/.test(info.id))) {
+            return emit({kind:'fault',code:'changed'});
         }
+        const keep = rows[first-1]?.info.id;
+        try {
+            for (const {info} of rows.slice(first).reverse()) {
+                if (await api(path+'/'+encodeURIComponent(info.id),undefined,'DELETE')!==true) throw Error();
+            }
+            const after = await recent();
+            if (keep ? after.at(-1)?.info.id!==keep : after.some(({info})=>rows.some(r=>r.info.id===info.id))) throw Error();
+        } catch {
+            return emit({kind:'fault',code:'rewind'});
+        }
+        emit({kind:'rewound',session:id});
         return;
+    }
+    if (request.type === 'oc.history') {
+        return history(await api(path+'?limit=100'),emit,text);
     }
     if (request.type !== 'oc.prompt') throw Error('Unknown action');
     const controller = new AbortController();
     const events = await fetch(base+'/event',{headers, signal:signal ? AbortSignal.any([controller.signal, signal]) : controller.signal});
     if (!events.ok) throw Error('Events unavailable');
-    const stream = progress(events.body, id, emit, text).catch(()=>{});
+    const turn = observe(id,emit);
+    const stream = progress(events.body,turn.update).catch(()=>{});
     let stopping;
     function abort() {
         stopping = fetch(base+'/session/'+encodeURIComponent(id)+'/abort', {
@@ -93,16 +109,18 @@ export async function execute(base, request, model, emit, {headers, signal, team
             model:{providerID:model.slice(0,split), modelID:model.slice(split+1)},
             parts:[{type:'text',text:request.text},...attachments]
         });
+        controller.abort();
+        await stream;
+        const previous=turn.previous(result.info);
+        const final={kind:'final',turnId:result.info?.parentID,tailId:result.info?.id};
         if (result.info?.error) {
             if (!signal) throw Error('Generation failed');
+            emit(final);
             emit({kind:'fault',code:failure(result.info.error)});
             return;
         }
-        // The HTTP result reconciles missing events and replaces partial text.
-        controller.abort();
-        await stream;
-        emit({kind:'final'});
-        text('text',result.parts.filter(p=>p.type==='text' && !p.ignored && !p.synthetic).map(p=>p.text).join('\n'));
+        emit(final);
+        reply(previous,result,text);
     } finally {
         signal?.removeEventListener('abort', abort);
         controller.abort();
@@ -110,23 +128,15 @@ export async function execute(base, request, model, emit, {headers, signal, team
     }
 }
 
-async function progress(body, id, emit, text) {
+async function progress(body, update) {
     let pending = '';
-    const parts = new Set();
     for await (const chunk of body.pipeThrough(new TextDecoderStream())) {
         pending += chunk;
         const lines = pending.split('\n');
         pending = lines.pop();
         for (const line of lines) {
             if (!line.startsWith('data:')) continue;
-            const {type, properties:p} = JSON.parse(line.slice(5));
-            if (type==='message.part.updated' && p.part.sessionID===id) {
-                if (p.part.type==='text') parts.add(p.part.id);
-                if (p.part.type==='tool') emit({kind:'tool', tool:p.part.tool, status:p.part.state.status});
-            }
-            if (type==='message.part.delta' && p.sessionID===id && p.field==='text' && parts.has(p.partID)) {
-                text('delta',p.delta);
-            }
+            update(JSON.parse(line.slice(5)));
         }
     }
 }
