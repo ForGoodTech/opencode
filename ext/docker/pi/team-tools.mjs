@@ -15,6 +15,7 @@ function tool(name,description,...fields) {
 
 const tools=[
     tool('read','Read a UTF-8 input using an exact project-relative path from the assignment.','path'),
+    tool('publish','Stage an app file for the designated publisher. Use a path relative to app-surface and complete content.','path','content'),
     tool('write','Stage a UTF-8 deliverable in your own results. Use a simple filename and complete content.','name','content')
 ];
 
@@ -60,7 +61,9 @@ export async function endpoint() {
                 headers:{Authorization:token},oauth:false}};
             options.permission['si_team_*']='deny';
             options.agent={...options.agent,'surestinfo-member':{mode:'subagent',hidden:true,
-                permission:{'*':'deny',si_team_read:'allow',si_team_write:'allow'}}};
+                permission:{'*':'deny',si_team_read:'allow',si_team_write:'allow'}},
+                'surestinfo-publisher':{mode:'subagent',hidden:true,
+                    permission:{'*':'deny',si_team_read:'allow',si_team_write:'allow',si_team_publish:'allow'}}};
         },
         open(task) {current=task;},
         close() {current=undefined;}

@@ -33,7 +33,7 @@ try {
     assert.equal((await send('load')).version,'empty');
     assert.equal(fs.existsSync(join(root,'team')),false);
     for(const invalid of [{id:'../other'},{workspaceName:'..'},{execution:{intervalSeconds:-1}},
-        {execution:{publisher:true}},{execution:{mutation:'evolve-app'}},{execution:{timeoutSeconds:0}}]) {
+        {execution:{publisher:true}},{execution:{mutation:'invalid'}},{execution:{timeoutSeconds:0}}]) {
         await assert.rejects(send('save',save({...first,...invalid})));
     }
     await assert.rejects(send('save',save(first,{...second,workspaceName:'first'})));

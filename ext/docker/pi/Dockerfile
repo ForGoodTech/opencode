@@ -16,7 +16,7 @@ LABEL com.surestinfo.opencode.service="5"
 COPY --chmod=0755 kokoro.py /opt/kokoro/kokoro.py
 RUN ln -s /opt/kokoro/kokoro.py /usr/local/bin/kokoro
 COPY examples/picture/ /opt/surestinfo/examples/picture/
-COPY --chmod=0644 workspace.py navigation.mjs idle.mjs park.mjs project.md build.mjs scoped.mjs image.mjs platform.mjs media.mjs surface.mjs present.mjs presentation.mjs runtime.md team.mjs team-store.mjs team-tools.mjs team-task.mjs turns.mjs api.mjs files.mjs start.mjs config.mjs service.mjs client.mjs /opt/surestinfo/
+COPY --chmod=0644 workspace.py navigation.mjs idle.mjs park.mjs project.md build.mjs scoped.mjs image.mjs platform.mjs media.mjs surface.mjs present.mjs presentation.mjs runtime.md team.mjs team-store.mjs team-tools.mjs team-task.mjs team-publish.mjs turns.mjs api.mjs files.mjs start.mjs config.mjs service.mjs client.mjs /opt/surestinfo/
 # Some builders also apply COPY --chmod to the destination directory.
 RUN chmod -R a+rX /opt/surestinfo/examples && chmod 0755 /opt/surestinfo /opt/surestinfo/present.mjs \
     && ln -s /opt/surestinfo/present.mjs /usr/local/bin/surestinfo-present \

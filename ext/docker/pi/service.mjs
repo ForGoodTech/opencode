@@ -81,16 +81,19 @@ async function ready(options, signal) {
 // assignment and cannot inherit the ordinary Build agent's permissions.
 async function ask({model,options,tools},text,signal,task) {
     const member=tools && task;
+    const agent=!member ? 'surestinfo-team' : task.publisher ? 'surestinfo-publisher' : 'surestinfo-member';
+    const permissions=member ? ['si_team_read','si_team_write'] : [];
+    if (member && task.publisher) permissions.push('si_team_publish');
     await ready(options,signal);
     let answer = '';
     let fault;
     try {
         if (member) bridge.open(task);
-        await execute(base,{type:'oc.prompt',agent:member?'surestinfo-member':'surestinfo-team',text},model,event=>{
+        await execute(base,{type:'oc.prompt',agent,text},model,event=>{
             if (event.kind==='created') teamSession=event.session;
             if (event.kind==='text') answer+=event.text;
             if (event.kind==='fault') fault=event.code;
-        } ,{headers,signal,team:true,permissions:member ? ['si_team_read','si_team_write'] : []});
+        },{headers,signal,team:true,permissions});
         if (fault) throw new Refusal(['balance','402'].includes(fault)
             ? 'Provider balance is empty (HTTP 402). Check billing before retrying.'
             : 'OpenCode could not complete this task. Check the selected model and provider.');

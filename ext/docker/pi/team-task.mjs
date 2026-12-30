@@ -1,4 +1,5 @@
 import {dependencies,requireValue} from './team-store.mjs';
+import {publication} from './team-publish.mjs';
 import {read} from './surface.mjs';
 import {createHash} from 'node:crypto';
 
@@ -21,8 +22,12 @@ export function assignment(root,state,member,item,signal,config) {
         }
         prior.push({member:agent.name,summary:last.summary.slice(0,1000),outputs:last.outputs});
     }
+    const publisher=member.execution.publisher;
+    if (publisher && !config.tools) return {blocked:'This runtime does not grant Team publishing.'};
+    const app=publisher && publication(root,member.execution.mutation);
+    if (app?.blocked) return app;
     function input(path) {
-        requireValue(typeof path==='string' && (inputs.has(path) || path.startsWith('uploads/')),
+        requireValue(typeof path==='string' && (inputs.has(path) || path.startsWith('uploads/') || (publisher && path.startsWith('app-surface/'))),
             'Read a listed member output or a project upload.');
         const text=read(root,path,true);
         requireValue(!inputs.has(path) || digest(text)===inputs.get(path),'The saved input has changed.');
@@ -42,6 +47,11 @@ export function assignment(root,state,member,item,signal,config) {
             return text;
         }
         rejected=true;
+        if (name==='publish' && app) {
+            const message=app.stage(args);
+            rejected=false;
+            return message;
+        }
         const {content}=args;
         requireValue(name==='write' && typeof args.name==='string' && /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}$/.test(args.name) &&
             !['receipt.json','report.md'].includes(args.name),'Choose a simple deliverable filename.');
@@ -58,13 +68,15 @@ export function assignment(root,state,member,item,signal,config) {
         config.tools ? 'Use si_team_read for listed outputs and named uploads/ files. Use si_team_write for durable member deliverables. '+
             'Use run '+item.runId+' for all tools. Changes are staged until successful completion.' :
             'Only your Markdown result can be saved. No tools are granted.',
+        app ? app.instructions : 'Leave publication to the designated publisher.',
         'Member workspace: '+member.workspacePath,instructions,'Prior results for context: '+JSON.stringify(prior)].join('\n\n');
     function finish(text) {
         signal.throwIfAborted();
         requireValue(!rejected,'A Team write failed. No staged changes were saved.');
         const path=member.workspacePath+'/results/runs/'+item.runId+'/';
         const hashes=Object.fromEntries([['report.md',text],...files].map(([name,value])=>[path+name,digest(value)]));
-        return {hashes,outputs:Object.keys(hashes)};
+        const published=app ? app.commit() : [];
+        return {hashes,outputs:[...Object.keys(hashes),...published]};
     }
-    return {id:item.runId,signal,call,prompt,finish,files};
+    return {id:item.runId,signal,call,prompt,finish,files,publisher};
 }

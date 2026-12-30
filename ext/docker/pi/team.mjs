@@ -130,7 +130,7 @@ export function team(root, ask, idle, now = ()=>Math.floor(Date.now()/1000)) {
     async function handle(request,config,signal) {
         load();
         const {action,project,text,version,jobId} = request;
-        if (action==='load') return {data:state.roster,version:state.version};
+        if (action==='load') return {data:state.roster,version:state.version,publishing:config.tools===true};
         if (action==='meta') return {data:{version:state.version}};
         if (action==='status') return {data:status(project)};
         if (action==='results') return {data:{...state.report,project}};
@@ -156,6 +156,8 @@ export function team(root, ask, idle, now = ()=>Math.floor(Date.now()/1000)) {
         requireValue(version===state.version,'Saved Team changed. Reload before applying changes.');
         if (action==='save') {
             const next = {...empty(),version:randomUUID(),roster:roster(JSON.parse(text))};
+            requireValue(config.tools || !next.roster.teamMembers.some(m=>m.execution.publisher),
+                'This runtime does not allow Team publishing. Check the gateway and account permissions.');
             const previous = state.version==='empty' ? null : state;
             // A roster edit invalidates all previous execution grants.
             next.last = state.last.filter(j=>next.roster.teamMembers.some(m=>m.id===j.memberId &&

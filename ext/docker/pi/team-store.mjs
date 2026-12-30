@@ -30,7 +30,8 @@ export function roster(input) {
             'Choose a repeat interval between one second and one year.');
         requireValue(Number.isInteger(timeoutSeconds) && timeoutSeconds>=1 && timeoutSeconds<=86400,
             'Choose a timeout between one second and one day.');
-        requireValue(!publisher && mutation==='data-only','OpenCode Team supports report outputs only. Disable application publishing and select data-only.');
+        requireValue(typeof publisher==='boolean' && ['data-only','evolve-app'].includes(mutation),
+            'Choose a valid application change policy and publisher setting.');
         const fields = {id,name,workspaceName,state,workspacePath:'team/workspaces/'+folder,
             execution:{intervalSeconds,timeoutSeconds,mutation,publisher}};
         for (const key of ['role','subSpecification','periodicity','agentsMdSpecific','humanNotes']) {
@@ -39,6 +40,7 @@ export function roster(input) {
         }
         return fields;
     });
+    requireValue(members.filter(m=>m.execution.publisher).length<=1,'Designate only one application publisher.');
     for (const [index,member] of members.entries()) {
         for (const folder of dependencies(member)) {
             requireValue(members.slice(0,index).some(m=>m.workspacePath==='team/workspaces/'+folder),

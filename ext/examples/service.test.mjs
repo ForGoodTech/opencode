@@ -20,6 +20,7 @@ let count = 0;
 let received = false;
 let teamTools;
 let staged=false;
+let issued=false;
 let published=false;
 let generated=false;
 let displayed=false;
@@ -68,6 +69,11 @@ const mock = createServer(async (req,res)=>{
         staged=true;
         const run=input.match(/Use run ([0-9a-f-]{36})/)[1];
         frames=tool('si_team_write',{run,name:'greeting.txt',content:'Hello from a Team tool'},'greeting');
+    }
+    if (!issued && input.includes('Perform only this Team member') && tools?.some(t=>t.function.name==='si_team_publish')) {
+        issued=true;
+        const run=input.match(/Use run ([0-9a-f-]{36})/)[1];
+        frames=tool('si_team_publish',{run,path:'index.html',content:'<main>From Team</main>'},'publish');
     }
     if (!published && input.includes('Build the viewer sample') && tools?.some(t=>t.function.name==='write')) {
         published=true;
@@ -194,7 +200,16 @@ try {
     assert.deepEqual(teamTools?.map(t=>t.function.name).sort(),['si_team_read','si_team_write']);
     assert.equal(await readFile(join(home,'team/workspaces/author/result.md'),'utf8'),'Hello again');
     assert.ok(!(await run({type:'oc.list'})).some(e=>e.kind==='session'));
-    assert.equal((await action('delete',{version:saved.version})).version,'empty');
+    assert.equal((await action('load')).publishing,true);
+    roster.teamMembers[0].execution={publisher:true,mutation:'evolve-app'};
+    const next=await action('save',{text:JSON.stringify(roster),version:saved.version});
+    const publisher=await action('test',{text:'first',version:next.version});
+    assert.equal(publisher.data?.status,'completed',JSON.stringify(publisher));
+    assert.deepEqual(teamTools.map(t=>t.function.name).sort(),['si_team_publish','si_team_read','si_team_write']);
+    assert.equal(await readFile(join(home,'app-surface/index.html'),'utf8'),'<main>From Team</main>');
+    assert.equal((await action('delete',{version:next.version})).version,'empty');
+    // The ordinary Build fixture below tests creation of a new entry.
+    await rm(join(home,'app-surface/index.html'));
     const app=await run({type:'oc.prompt',text:'Build the viewer sample',agent:'build',model:'test/local'});
     assert.ok(published,'Build should expose the scoped write tool');
     const sequence=app.filter(e=>e.kind==='activity').map(e=>e.sequence);
