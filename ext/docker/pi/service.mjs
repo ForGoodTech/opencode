@@ -82,7 +82,7 @@ async function ready(options, signal) {
 async function ask({model,options,tools},text,signal,task) {
     const member=tools && task;
     const agent=!member ? 'surestinfo-team' : task.publisher ? 'surestinfo-publisher' : 'surestinfo-member';
-    const permissions=member ? ['si_team_read','si_team_write'] : [];
+    const permissions=member ? ['si_team_read','si_team_write','si_team_source','si_team_video'] : [];
     if (member && task.publisher) permissions.push('si_team_publish');
     await ready(options,signal);
     let answer = '';
@@ -127,11 +127,20 @@ async function command(request,config,signal,emit) {
 }
 
 async function serve(line, emit, signal) {
+    let input;
+    try {
+        input=JSON.parse(line);
+        if (input.local===true && input.request.type==='oc.list') {
+            const {model,models}=prepare(input);
+            emit({kind:'runtime',state:'running',workspace:true,files:true,team:true,rewind:true,platform,events:platform,connections,writes});
+            emit({kind:'models',models});
+            return emit({kind:'model',model});
+        }
+    } catch {return emit({kind:'fault',code:'settings'});}
     if (busy) return emit({kind:'fault', code:'busy'});
     busy = true;
     let stage = 'settings';
     try {
-        const input = JSON.parse(line);
         const {model, models, options} = prepare(input);
         let tools=false;
         if (platform) {
@@ -165,18 +174,14 @@ async function serve(line, emit, signal) {
             await command(input.request,{model,options,tools},signal,emit);
             return;
         }
-        // A managed browser reads session metadata through the dedicated
-        // read-only channel. Only validate and return the operator settings.
-        const local = input.local===true && input.request.type==='oc.list';
-        if (!local && coordinator.running && (input.request.type!=='oc.list' || current!==JSON.stringify(options))) {
+        if (coordinator.running && (input.request.type!=='oc.list' || current!==JSON.stringify(options))) {
             return emit({kind:'fault',code:'busy'});
         }
         stage = 'startup';
-        const reused = !local && await ready(options, signal);
+        const reused = await ready(options, signal);
         signal.throwIfAborted();
         emit({kind:'runtime', state:'running', reused, workspace:true, files:true, team:true, rewind:true, platform, events:platform, connections, writes});
         if (input.request.type === 'oc.list') emit({kind:'models', models});
-        if (local) return emit({kind:'model',model});
         stage = 'request';
         const present=platform && writes && input.request.type==='oc.prompt' && input.request.agent==='build'
             ? capturePresentation() : null;

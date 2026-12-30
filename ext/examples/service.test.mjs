@@ -197,7 +197,7 @@ try {
     const artifact=test.data.outputs.find(path=>path.endsWith('/greeting.txt'));
     assert.ok(artifact,JSON.stringify(test.data));
     assert.equal(await readFile(join(home,artifact),'utf8'),'Hello from a Team tool');
-    assert.deepEqual(teamTools?.map(t=>t.function.name).sort(),['si_team_read','si_team_write']);
+    assert.deepEqual(teamTools?.map(t=>t.function.name).sort(),['si_team_read','si_team_source','si_team_video','si_team_write']);
     assert.equal(await readFile(join(home,'team/workspaces/author/result.md'),'utf8'),'Hello again');
     assert.ok(!(await run({type:'oc.list'})).some(e=>e.kind==='session'));
     assert.equal((await action('load')).publishing,true);
@@ -205,7 +205,7 @@ try {
     const next=await action('save',{text:JSON.stringify(roster),version:saved.version});
     const publisher=await action('test',{text:'first',version:next.version});
     assert.equal(publisher.data?.status,'completed',JSON.stringify(publisher));
-    assert.deepEqual(teamTools.map(t=>t.function.name).sort(),['si_team_publish','si_team_read','si_team_write']);
+    assert.deepEqual(teamTools.map(t=>t.function.name).sort(),['si_team_publish','si_team_read','si_team_source','si_team_video','si_team_write']);
     assert.equal(await readFile(join(home,'app-surface/index.html'),'utf8'),'<main>From Team</main>');
     assert.equal((await action('delete',{version:next.version})).version,'empty');
     // The ordinary Build fixture below tests creation of a new entry.

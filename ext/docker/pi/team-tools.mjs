@@ -14,6 +14,8 @@ function tool(name,description,...fields) {
 }
 
 const tools=[
+    tool('source','Read a current public earthquake GeoJSON feed from USGS or EMSC. Use only for an assignment requesting public seismic data.','url'),
+    tool('video','Render a short narrated MP4 using local Kokoro speech and FFmpeg. Supply factual title and narration.','title','narration'),
     tool('read','Read a UTF-8 input using an exact project-relative path from the assignment.','path'),
     tool('publish','Stage an app file for the designated publisher. Use a path relative to app-surface and complete content.','path','content'),
     tool('write','Stage a UTF-8 deliverable in your own results. Use a simple filename and complete content.','name','content')
@@ -42,7 +44,7 @@ export async function endpoint() {
                 try {
                     const task=current;
                     requireValue(task && !task.signal.aborted && params?.arguments?.run===task.id,'Inactive Team run.');
-                    const text=task.call(params.name,params.arguments);
+                    const text=await task.call(params.name,params.arguments);
                     reply.result={content:[{type:'text',text}]};
                 } catch (error) {
                     reply.result={isError:true,content:[{type:'text',text:error instanceof Refusal ?
@@ -61,9 +63,9 @@ export async function endpoint() {
                 headers:{Authorization:token},oauth:false}};
             options.permission['si_team_*']='deny';
             options.agent={...options.agent,'surestinfo-member':{mode:'subagent',hidden:true,
-                permission:{'*':'deny',si_team_read:'allow',si_team_write:'allow'}},
+                permission:{'*':'deny',si_team_read:'allow',si_team_write:'allow',si_team_source:'allow',si_team_video:'allow'}},
                 'surestinfo-publisher':{mode:'subagent',hidden:true,
-                    permission:{'*':'deny',si_team_read:'allow',si_team_write:'allow',si_team_publish:'allow'}}};
+                    permission:{'*':'deny',si_team_read:'allow',si_team_write:'allow',si_team_source:'allow',si_team_video:'allow',si_team_publish:'allow'}}};
         },
         open(task) {current=task;},
         close() {current=undefined;}

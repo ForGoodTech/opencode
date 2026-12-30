@@ -1,5 +1,6 @@
 // Only the runtime owns this directory. Never replace a pre-existing user
 // folder, follow workspace links or write the project's root AGENTS.md.
+import {read as readSource} from './surface.mjs';
 import * as fs from 'node:fs';
 import {createHash,randomUUID} from 'node:crypto';
 import {join} from 'node:path';
@@ -137,17 +138,41 @@ export function store(project) {
         const runs = directory(join(directory(join(path,'results')),'runs'));
         const target = join(runs,item.runId);
         const tmp=fs.mkdtempSync(join(runs,'.pending-'));
+        let movie;
         try {
             if (markdown) write(join(tmp,'report.md'),markdown);
             for (const [name,text] of files) write(join(tmp,name),text);
             write(join(tmp,'receipt.json'),JSON.stringify(item));
             // Verify that all member artifacts can be stored before swapping the live app.
+            if (files.has('briefing.mp4')) {
+                const output=join(directory(join(project,'uploads')),'team-'+item.runId+'.mp4');
+                fs.copyFileSync(join(tmp,'briefing.mp4'),output,fs.constants.COPYFILE_EXCL);
+                movie=output;
+            }
             publish?.();
             fs.renameSync(tmp,target);
+        } catch (error) {
+            if (movie) fs.unlinkSync(movie);
+            throw error;
         } finally {
             fs.rmSync(tmp,{recursive:true,force:true});
         }
         if (markdown) write(join(path,'result.md'),markdown);
+    }
+    function sources(jobs) {
+        let remaining=96000;
+        return jobs.map(job=>{
+            const files=[];
+            for (const path of job.outputs||[]) {
+                if (!remaining || !job.hashes?.[path] || !path.startsWith('team/workspaces/') || path.endsWith('.mp4')) continue;
+                const text=readSource(project,path,true);
+                requireValue(createHash('sha256').update(text).digest('hex')===job.hashes[path],'A Team output changed. Review it before refreshing results.');
+                const excerpt=text.slice(0,Math.min(remaining,8000));
+                remaining-=excerpt.length;
+                files.push({path,text:excerpt,truncated:excerpt.length<text.length});
+            }
+            return {member:job.memberName,status:job.status,summary:job.summary,outputs:job.outputs,files};
+        });
     }
     function report(markdown) {
         owned();
@@ -166,5 +191,5 @@ export function store(project) {
         fs.renameSync(root,trash);
         fs.rmSync(trash,{recursive:true,force:true});
     }
-    return {load,persist,save,reserve,record,report,remove};
+    return {load,persist,save,reserve,record,sources,report,remove};
 }

@@ -25,8 +25,8 @@ const send = (action,fields={})=>coordinator.handle({action,project:'demo',versi
 const status = async ()=>(await send('status')).data;
 try {
     write('AGENTS.md','Original');
-    respond = ()=>JSON.stringify({teamMembers:[{...first,execution:{publisher:true}}]});
-    const proposed = JSON.parse((await send('form',{text:'Suggest a writer'})).content).teamMembers[0];
+    respond = ()=>JSON.stringify({agents:[{...first,execution:{publisher:true}}]});
+    const proposed = JSON.parse((await send('form',{text:'Suggest a writer'})).content).agents[0];
     assert.equal(proposed.state,'draft');
     assert.equal(proposed.execution.publisher,false);
     assert.notEqual(proposed.id,first.id);
@@ -60,9 +60,15 @@ try {
     assert.match(calls[1],/Done/);
     assert.deepEqual((await status()).manualRun.jobs.map(j=>j.status),['completed','completed']);
     await assert.rejects(send('run-team',{jobId:'run-1'}),/already/);
+    respond=()=>JSON.stringify({reportMarkdown:'Verified findings',executionNotes:'Two agents finished.'});
     assert.equal(JSON.parse((await send('report')).content).reportChanged,true);
+    respond=()=>JSON.stringify({reportMarkdown:'',executionNotes:'Nothing new.'});
     assert.equal(JSON.parse((await send('report')).content).reportChanged,false);
+    assert.match(calls.pop(),/Synthesize/);
+    assert.match(calls.pop(),/report.md/);
+    respond=()=>'Done';
     const report=(await send('results')).data;
+    assert.equal(report.latestReport,'Verified findings');
     assert.equal(report.latestReport,read('team/report.md'));
     assert.equal(report.latestReport,read('team/results/latest.md'));
     assert.equal(report.history.length,1);
