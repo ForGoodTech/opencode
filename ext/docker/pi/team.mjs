@@ -7,7 +7,7 @@ const job = member=>({memberId:member.id,memberName:member.name,runId:randomUUID
 const empty = ()=>({version:'empty',roster:{masterSpecification:'',teamMembers:[]},manualRun:null,
     paused:true,schedules:[],last:[],report:{latestExists:false,latestReport:'',history:[]}});
 
-// One coordinator per persistent project container. A restart never replays
+// One coordinator per persistent project worker. A restart never replays
 // unfinished work or grants permission to resume a billable schedule.
 export function team(root, ask, idle, now = ()=>Math.floor(Date.now()/1000)) {
     const disk = store(root);
@@ -187,5 +187,10 @@ export function team(root, ask, idle, now = ()=>Math.floor(Date.now()/1000)) {
         } else throw new Refusal('Unknown Team action.');
         return {data:status(project)};
     }
-    return {handle,tick,get running(){return !!current;},stop(){if (state) pause();}};
+    return {
+        handle,tick,
+        get running(){return !!current;},
+        get scheduled(){return !!state && (pending() || (!state.paused && !!recurring));},
+        stop(){if (state) pause();}
+    };
 }

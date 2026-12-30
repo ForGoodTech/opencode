@@ -3,7 +3,7 @@
 import {createServer,isIPv4} from 'node:net';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
-import {mkdirSync,realpathSync,fstatSync,openSync,closeSync,constants} from 'node:fs';
+import {readFileSync,mkdirSync,realpathSync,fstatSync,openSync,closeSync,constants} from 'node:fs';
 import {join,resolve} from 'node:path';
 import {tmpdir} from 'node:os';
 import {createInterface} from 'node:readline';
@@ -62,6 +62,11 @@ async function terminate(child) {
 }
 
 export function media(grace=15000) {
+    function selected() {
+        if (!process.env.SURESTINFO_PORT) return true;
+        try {return JSON.parse(readFileSync('/workspaces/.active','utf8')).uid===process.getuid();}
+        catch {return false;}
+    }
     let expiry;
     const clients = new Set();
     const observers = new Set();
@@ -206,7 +211,7 @@ export function media(grace=15000) {
                 return;
             }
             if (command.action==='event') {
-                if (!clients.has(socket) || !command.data || Buffer.byteLength(line)>16384) return;
+                if (!selected() || !clients.has(socket) || !command.data || Buffer.byteLength(line)>16384) return;
                 const {name,payload}=command.data;
                 if (typeof name!=='string' || !name || name.length>128) return;
                 for (const observer of observers) {
@@ -216,6 +221,15 @@ export function media(grace=15000) {
             }
             schedule(async ()=>{
                 if (closed || socket.destroyed) return;
+                if (command.action==='park') {
+                    clearTimeout(expiry);
+                    for (const client of clients) client.destroy();
+                    clients.clear();
+                    await release(streams.keys());
+                    socket.end('parked\n');
+                    return;
+                }
+                if (!selected()) return socket.destroy();
                 clearTimeout(expiry);
                 if (command.action==='subscribe') clients.add(socket);
                 await start();

@@ -90,7 +90,16 @@ try {
     const split={...packets};
     await until(()=>packets.audio>split.audio+20 && packets.video>split.video+20);
     for (const set of Object.values(sources)) assert.equal(set.size,1);
-    console.log('Direct RTP, paired playback, reconnect and independent switching passed');
+    const park=createConnection(endpoint);
+    park.write('{"action":"park"}\n');
+    const [reply]=await once(park,'data');
+    assert.equal(reply.toString(),'parked\n');
+    await until(()=>client.destroyed);
+    await delay(200);
+    const quiet={...packets};
+    await delay(400);
+    assert.deepEqual(packets,quiet,'inactive project continued to send RTP');
+    console.log('Direct RTP, paired playback, reconnect, independent switching and project release passed');
 } finally {
     client.destroy();
     await stop();

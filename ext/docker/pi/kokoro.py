@@ -32,7 +32,7 @@ def main():
     # /tmp noexec, so let it create its temporary directory on the
     # project's writable home volume. Only this helper changes temp roots.
     if os.statvfs(tempfile.gettempdir()).f_flag & os.ST_NOEXEC:
-        tempfile.tempdir = "/home/node"
+        tempfile.tempdir = str(Path.home())
     engine = Kokoro.from_session(session, str(models / "voices-v1.0.bin"))
     samples, rate = engine.create(text, voice=args.voice, lang=args.lang, speed=args.speed)
     if rate != 24000 or not samples.size or not np.isfinite(samples).all() or np.max(abs(samples)) < 0.01:
