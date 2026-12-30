@@ -30,7 +30,7 @@ function path(name) {
 
 // Open each component relative to a pinned directory descriptor. A member
 // cannot replace a parent with a link between validation and reading.
-function read(root,name,required=false) {
+export function read(root,name,required=false) {
     const parts = path(name).split('/');
     const handles = [];
     try {

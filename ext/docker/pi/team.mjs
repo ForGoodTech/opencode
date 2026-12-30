@@ -1,3 +1,4 @@
+import {assignment} from './team-task.mjs';
 import {randomUUID} from 'node:crypto';
 import {store,roster,Refusal,requireValue} from './team-store.mjs';
 
@@ -42,34 +43,48 @@ export function team(root, ask, idle, now = ()=>Math.floor(Date.now()/1000)) {
         const member = state.roster.teamMembers.find(m=>m.id===item.memberId);
         const controller = new AbortController();
         current = controller;
-        const timer = setTimeout(()=>controller.abort('timeout'),member.execution.timeoutSeconds*1000);
+        const timeout=signal ? Math.min(600,member.execution.timeoutSeconds) : member.execution.timeoutSeconds;
+        const timer = setTimeout(()=>controller.abort('timeout'),timeout*1000);
+        let recorded=false;
         try {
+            Object.assign(item,{status:'running',startedAt:now(),version:state.version});
+            const last=state.last;
             state.last = [item,...state.last.filter(j=>j.memberId!==member.id)];
-            Object.assign(item,{status:'running',startedAt:now()});
             disk.persist(state);
-            const prior = state.last.filter(j=>j!==item && j.status==='completed')
-                .map(j=>({member:j.memberName,result:j.summary.slice(0,1000)}));
-            const prompt = ['Perform only this Team member’s task. Return the deliverable in Markdown.',
-                'The runtime saves your response. If inputs are missing, begin with BLOCKED: and explain.',
-                state.roster.masterSpecification,member.name,member.role,member.subSpecification,
-                member.agentsMdSpecific,member.humanNotes,'Prior results for context: '+JSON.stringify(prior)].join('\n\n');
             const combined = signal ? AbortSignal.any([signal,controller.signal]) : controller.signal;
-            const text = await ask(config,prompt,combined);
+            const task=assignment(root,{...state,last},member,item,combined,config);
+            if (task.blocked) {
+                Object.assign(item,{status:'blocked',summary:task.blocked,outputs:[]});
+                return item;
+            }
+            const text = await ask(config,task.prompt,combined,task);
             combined.throwIfAborted();
             requireValue(text.trim(),'The model returned an empty result.');
             const blocked = /^BLOCKED:/i.test(text.trim());
-            if (!blocked) disk.output(member,text);
-            Object.assign(item,{status:blocked?'blocked':'completed',summary:text.slice(0,4000),
-                outputs:blocked?[]:[member.workspacePath+'/result.md']});
+            const unchanged = /^UNCHANGED:/i.test(text.trim());
+            const previous=last.find(j=>j.memberId===member.id && j.version===state.version && j.status==='completed');
+            const outcome = unchanged && previous ? {outputs:previous.outputs,hashes:previous.hashes} :
+                blocked || unchanged ? {outputs:[]} : task.finish(text);
+            Object.assign(item,{status:blocked?'blocked':'completed',summary:text.slice(0,4000),...outcome,endedAt:now()});
+            if (!blocked && !unchanged) {
+                disk.record(member,item,text,task.files);
+                recorded=true;
+            }
         } catch(error) {
             item.status = controller.signal.reason==='timeout' ? 'timed_out' :
                 controller.signal.aborted || signal?.aborted ? 'cancelled' : 'failed';
             item.summary = error instanceof Refusal ? error.message : 'Team run '+item.status.replace('_',' ')+'.';
         } finally {
             clearTimeout(timer);
-            item.endedAt = now();
+            item.endedAt ??= now();
             current = undefined;
-            disk.persist(state);
+            if (item.status!=='completed') {
+                delete item.hashes;
+                item.outputs=[];
+            }
+            try {
+                if (!recorded) disk.record(member,item);
+            } finally {disk.persist(state);}
         }
         return item;
     }
@@ -169,18 +184,20 @@ export function team(root, ask, idle, now = ()=>Math.floor(Date.now()/1000)) {
         if (action==='run-team') {
             requireValue(jobId && jobId!==state.manualRun?.id,'This run was already submitted.');
             const run = {id:jobId,jobs:members.map(job)};
-            disk.persist({...state,manualRun:run});
-            state.manualRun = run;
+            disk.reserve(jobId);
+            const updated={...state,manualRun:run};
+            disk.persist(updated);
+            state = updated;
             manual = config;
         } else if (action==='start' || action==='resume') {
             let schedules = state.schedules;
             if (action==='start') {
-                schedules = members.filter(m=>m.execution.intervalSeconds).map(m=>({
-                    id:m.id,interval:m.execution.intervalSeconds,next:now()+m.execution.intervalSeconds}));
-                requireValue(schedules.length,'Save a repeat interval on an enabled agent first.');
+                requireValue(members.every(m=>m.execution.intervalSeconds),'Save a repeat interval for every enabled agent first.');
+                schedules = members.map(m=>state.schedules.find(s=>s.id===m.id && s.interval===m.execution.intervalSeconds) ||
+                    {id:m.id,interval:m.execution.intervalSeconds,next:now()+m.execution.intervalSeconds});
             }
             requireValue(schedules.length,'Apply schedules first.');
-            const updated = {...state,paused:false,schedules:schedules.map(s=>({...s,next:now()+s.interval}))};
+            const updated = {...state,paused:false,schedules:state.paused ? schedules.map(s=>({...s,next:now()+s.interval})) : schedules};
             disk.persist(updated);
             state = updated;
             recurring = config;

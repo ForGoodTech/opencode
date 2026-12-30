@@ -12,6 +12,7 @@ import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 import { execute } from './api.mjs';
 import {Refusal} from './team-store.mjs';
+import {endpoint} from './team-tools.mjs';
 import {team} from './team.mjs';
 import {images} from './image.mjs';
 import {media} from './media.mjs';
@@ -76,18 +77,20 @@ async function ready(options, signal) {
     throw Error('startup');
 }
 
-// Native Team sessions use the selected model and a deny-all tool policy.
-// Only the coordinator writes reports. Never expose raw server failures.
-async function ask({model,options},text,signal) {
+// Formation remains tool-free. Member tools are active for exactly one
+// assignment and cannot inherit the ordinary Build agent's permissions.
+async function ask({model,options,tools},text,signal,task) {
+    const member=tools && task;
     await ready(options,signal);
     let answer = '';
     let fault;
     try {
-        await execute(base,{type:'oc.prompt',agent:'surestinfo-team',text},model,event=>{
+        if (member) bridge.open(task);
+        await execute(base,{type:'oc.prompt',agent:member?'surestinfo-member':'surestinfo-team',text},model,event=>{
             if (event.kind==='created') teamSession=event.session;
             if (event.kind==='text') answer+=event.text;
             if (event.kind==='fault') fault=event.code;
-        },{headers,signal,team:true});
+        } ,{headers,signal,team:true,permissions:member ? ['si_team_read','si_team_write'] : []});
         if (fault) throw new Refusal(['balance','402'].includes(fault)
             ? 'Provider balance is empty (HTTP 402). Check billing before retrying.'
             : 'OpenCode could not complete this task. Check the selected model and provider.');
@@ -96,6 +99,7 @@ async function ask({model,options},text,signal) {
         if (error.message==='abort failed') await stop();
         throw error;
     } finally {
+        if (member) bridge.close();
         if (teamSession) await fetch(base+'/session/'+encodeURIComponent(teamSession),{
             method:'DELETE',headers,signal:AbortSignal.timeout(3000)
         }).then(res=>res.body?.cancel()).catch(()=>{});
@@ -125,6 +129,7 @@ async function serve(line, emit, signal) {
     try {
         const input = JSON.parse(line);
         const {model, models, options} = prepare(input);
+        let tools=false;
         if (platform) {
             options.instructions = [...(options.instructions||[]),fileURLToPath(new URL('./runtime.md',import.meta.url))];
             if (writes && options.permission.edit===undefined && !options.agent?.build?.permission) {
@@ -141,6 +146,10 @@ async function serve(line, emit, signal) {
                         [presentationFile]:'allow',[process.cwd().slice(1)+'/'+presentationFile]:'allow'}
                 }}};
                 pictures?.configure(options,input.request,signal);
+                if (!input.config.permission && !options.tools && !options.agent.build.tools && !options.mcp?.si_team) {
+                    bridge.configure(options);
+                    tools=true;
+                }
             }
         }
         // Session rules reject execution. The native agent rules additionally
@@ -149,7 +158,7 @@ async function serve(line, emit, signal) {
             mode:'subagent',hidden:true,permission:{'*':'deny'}
         }};
         if (input.request.type==='oc.team') {
-            await command(input.request,{model,options},signal,emit);
+            await command(input.request,{model,options,tools},signal,emit);
             return;
         }
         // A managed browser reads session metadata through the dedicated
@@ -194,6 +203,7 @@ process.umask(0o077);
 if (process.env.SURESTINFO_PORT) {
     for (const file of ['opencode-media.sock','surestinfo-opencode.sock']) rmSync(tmpdir()+'/'+file,{force:true});
 }
+const bridge = writes ? await endpoint() : null;
 const pictures = writes && process.env.SURESTINFO_IMAGES==='1' ? await images() : null;
 const shutdown = platform ? media() : null;
 const listener = createServer(socket=>{

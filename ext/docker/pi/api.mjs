@@ -13,7 +13,7 @@ function failure(error) {
     return 'generation';
 }
 
-export async function execute(base, request, model, emit, {headers, signal, team} = {}) {
+export async function execute(base, request, model, emit, {headers, signal, team, permissions=[]} = {}) {
     async function api(path, body, method = body === undefined ? 'GET' : 'POST') {
         const response = await fetch(base + path, body === undefined ? {method, headers, signal} : {
             method, headers:{...headers,'content-type':'application/json'}, body:JSON.stringify(body), signal
@@ -57,7 +57,10 @@ export async function execute(base, request, model, emit, {headers, signal, team
     catch { return emit({kind:'fault',code:'attachment'}); }
     let id = request.session;
     if (!id && request.type === 'oc.prompt') {
-        const created = await api('/session', team ? {title:'SurestInfo Team',permission:[{permission:'*',pattern:'*',action:'deny'}]} : {title:request.text.trim().slice(0,72)});
+        const created = await api('/session', team ? {title:'SurestInfo Team',permission:[
+            {permission:'*',pattern:'*',action:'deny'},
+            ...permissions.map(permission=>({permission,pattern:'*',action:'allow'}))
+        ]} : {title:request.text.trim().slice(0,72)});
         id = created.id;
         session('created', created);
     }

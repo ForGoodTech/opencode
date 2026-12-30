@@ -19,6 +19,7 @@ const start = name=>spawn(process.execPath, [...(name==='service'?['--import',jo
 let count = 0;
 let received = false;
 let teamTools;
+let staged=false;
 let published=false;
 let generated=false;
 let displayed=false;
@@ -63,6 +64,11 @@ const mock = createServer(async (req,res)=>{
     }
     res.writeHead(200,{'Content-Type':'text/event-stream'});
     let frames=[[{role:'assistant',content:'Hello'},null],[{content:' again'},null],[{},'stop']];
+    if (!staged && input.includes('Perform only this Team member')) {
+        staged=true;
+        const run=input.match(/Use run ([0-9a-f-]{36})/)[1];
+        frames=tool('si_team_write',{run,name:'greeting.txt',content:'Hello from a Team tool'},'greeting');
+    }
     if (!published && input.includes('Build the viewer sample') && tools?.some(t=>t.function.name==='write')) {
         published=true;
         const args={filePath:join(home,'app-surface/index.html'),content:'<button>Sample</button>'};
@@ -182,7 +188,10 @@ try {
     const test=await action('test',{text:'first',version:saved.version});
     assert.equal(test.data?.status,'completed',JSON.stringify(test));
     assert.equal(test.data.summary,'Hello again');
-    assert.deepEqual(teamTools?.map(t=>t.function.name),[]);
+    const artifact=test.data.outputs.find(path=>path.endsWith('/greeting.txt'));
+    assert.ok(artifact,JSON.stringify(test.data));
+    assert.equal(await readFile(join(home,artifact),'utf8'),'Hello from a Team tool');
+    assert.deepEqual(teamTools?.map(t=>t.function.name).sort(),['si_team_read','si_team_write']);
     assert.equal(await readFile(join(home,'team/workspaces/author/result.md'),'utf8'),'Hello again');
     assert.ok(!(await run({type:'oc.list'})).some(e=>e.kind==='session'));
     assert.equal((await action('delete',{version:saved.version})).version,'empty');
@@ -205,7 +214,7 @@ try {
     assert.equal((await readFile(join(home,'app-surface/gpt.txt'),'utf8')).trim(),'patched');
     assert.ok(!existsSync(join(home,'outside.txt')));
     const review=await run({type:'oc.prompt',text:'Check plan tools',agent:'plan',model:'test/local'});
-    assert.ok(!plan.some(name=>['write','edit','bash','apply_patch','surestinfo_generate_image'].includes(name)));
+    assert.ok(!plan.some(name=>name.startsWith('si_team_') || ['write','edit','bash','apply_patch','surestinfo_generate_image'].includes(name)));
     await run({type:'oc.delete',session:review.find(e=>e.kind==='created').session});
     const image=await run({type:'oc.prompt',text:card,agent:'build',model:'test/gpt-6.3-astra'});
     assert.ok(generated,'Build should offer image generation');

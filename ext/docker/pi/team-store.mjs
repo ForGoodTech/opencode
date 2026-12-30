@@ -1,7 +1,7 @@
 // Only the runtime owns this directory. Never replace a pre-existing user
 // folder, follow workspace links or write the project's root AGENTS.md.
 import * as fs from 'node:fs';
-import {randomUUID} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
 import {join} from 'node:path';
 
 export class Refusal extends Error {}
@@ -39,7 +39,19 @@ export function roster(input) {
         }
         return fields;
     });
+    for (const [index,member] of members.entries()) {
+        for (const folder of dependencies(member)) {
+            requireValue(members.slice(0,index).some(m=>m.workspacePath==='team/workspaces/'+folder),
+                'Requires must name earlier agent folders in roster order.');
+        }
+    }
     return {masterSpecification:input.masterSpecification,teamMembers:members};
+}
+
+// Optional prerequisites use the existing saved sub-specification field.
+export function dependencies(member) {
+    return [...new Set([...member.subSpecification.matchAll(/^Requires:[ \t]*(.*)$/gim)]
+        .flatMap(match=>match[1].split(',').map(value=>value.trim().toLowerCase())))];
 }
 
 const marker = '.surestinfo-opencode.json';
@@ -110,8 +122,28 @@ export function store(project) {
             if (!keep.has(member.workspacePath)) fs.rmSync(join(project,member.workspacePath),{recursive:true,force:true});
         }
     }
-    function output(member,markdown) {
-        write(join(workspace(member),'result.md'),markdown);
+    function reserve(id) {
+        owned();
+        const key=createHash('sha256').update(id).digest('hex');
+        const path=join(directory(join(root,'.batches')),key);
+        requireValue(!info(path),'This run was already submitted.');
+        fs.writeFileSync(path,'',{flag:'wx',mode:0o600});
+    }
+    function record(member,item,markdown,files=new Map()) {
+        const path = workspace(member);
+        requireValue(/^[a-f0-9-]{36}$/.test(item.runId),'Invalid Team run ID.');
+        const runs = directory(join(directory(join(path,'results')),'runs'));
+        const target = join(runs,item.runId);
+        const tmp=fs.mkdtempSync(join(runs,'.pending-'));
+        try {
+            if (markdown) write(join(tmp,'report.md'),markdown);
+            for (const [name,text] of files) write(join(tmp,name),text);
+            write(join(tmp,'receipt.json'),JSON.stringify(item));
+            fs.renameSync(tmp,target);
+        } finally {
+            fs.rmSync(tmp,{recursive:true,force:true});
+        }
+        if (markdown) write(join(path,'result.md'),markdown);
     }
     function report(markdown) {
         owned();
@@ -123,5 +155,5 @@ export function store(project) {
         fs.renameSync(root,trash);
         fs.rmSync(trash,{recursive:true,force:true});
     }
-    return {load,persist,save,output,report,remove};
+    return {load,persist,save,reserve,record,report,remove};
 }

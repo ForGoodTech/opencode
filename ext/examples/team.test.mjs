@@ -63,6 +63,8 @@ try {
     assert.equal(JSON.parse((await send('report')).content).reportChanged,true);
     assert.equal(JSON.parse((await send('report')).content).reportChanged,false);
     assert.equal((await send('results')).data.latestReport,read('team/report.md'));
+    await assert.rejects(send('start'),/every enabled/);
+    version=(await send('save',save(first,draft,{...second,execution:{intervalSeconds:300}}))).version;
     await send('start');
     time += 59;
     await coordinator.tick();
