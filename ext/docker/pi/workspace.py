@@ -193,8 +193,38 @@ def manage(action, name='', *args):
     return current
 
 
+def navigate(container, command):
+    # This pipe has no general management, filesystem or execution interface.
+    # Only the selection and public project names cross the root boundary.
+    current = manage('status')
+    epoch = current.get('epoch')
+    if not epoch or hashlib.sha256((container + '\0' + epoch).encode()).hexdigest() != command['generation']:
+        return {'stale': True}
+    action = command['action']
+    name = command['project']
+    if action == 'change':
+        if name not in manage('list'):
+            return {'missing': True}
+        selected = manage('open', name)
+        return {'selected': selected, 'outgoing': current}
+    if name != current['project']:
+        return {'stale': True}
+    if action == 'projects':
+        return {'names': manage('list')}
+    if action == 'check':
+        return {'selected': current}
+    raise ValueError('action')
+
+
 if __name__ == '__main__':
     os.umask(0o022)
-    with (root / '.lock').open('a') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        print(json.dumps(manage(*sys.argv[1:])))
+    if sys.argv[1] == 'navigate':
+        for line in sys.stdin:
+            with (root / '.lock').open('a') as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                response = navigate(sys.argv[2], json.loads(line))
+            print(json.dumps(response), flush=True)
+    else:
+        with (root / '.lock').open('a') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            print(json.dumps(manage(*sys.argv[1:])))

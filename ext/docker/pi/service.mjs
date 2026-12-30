@@ -152,14 +152,18 @@ async function serve(line, emit, signal) {
             await command(input.request,{model,options},signal,emit);
             return;
         }
-        if (coordinator.running && (input.request.type!=='oc.list' || current!==JSON.stringify(options))) {
+        // A managed browser reads session metadata through the dedicated
+        // read-only channel. Only validate and return the operator settings.
+        const local = input.local===true && input.request.type==='oc.list';
+        if (!local && coordinator.running && (input.request.type!=='oc.list' || current!==JSON.stringify(options))) {
             return emit({kind:'fault',code:'busy'});
         }
         stage = 'startup';
-        const reused = await ready(options, signal);
+        const reused = !local && await ready(options, signal);
         signal.throwIfAborted();
         emit({kind:'runtime', state:'running', reused, workspace:true, files:true, team:true, rewind:true, platform, events:platform, connections, writes});
         if (input.request.type === 'oc.list') emit({kind:'models', models});
+        if (local) return emit({kind:'model',model});
         stage = 'request';
         const present=platform && writes && input.request.type==='oc.prompt' && input.request.agent==='build'
             ? capturePresentation() : null;

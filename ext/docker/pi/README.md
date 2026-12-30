@@ -6,7 +6,7 @@ limited to the bridge. The image installs the pinned upstream CLI release.
 
 ## Managed service
 
-The image label `com.surestinfo.opencode.service=4` identifies the persistent
+The image label `com.surestinfo.opencode.service=5` identifies the persistent
 multi-project layout. Rebuild the gateway and runtime together. The gateway
 keeps one container per Agent, Human and environment. A Docker volume at
 `/workspaces` holds separate homes, native databases and Team state. The
@@ -26,6 +26,19 @@ home under one volume lock. Duplicate or stale requests leave the selection
 alone. Opening an existing home fills in a missing file, preserves human
 notes and skips the repository-managed `surestinfo-workspace` project.
 Creating an empty home requires no native model server or history request.
+
+With local history enabled the gateway holds a private Docker exec pipe for
+selection checks and project names. The manager accepts only these operations
+and selecting a known project. Separate readers run under the project UID.
+Each opens the project’s native SQLite database read-only in a fresh snapshot
+and uses the same public transcript formatter as the native API. The gateway
+retains at most two readers per connected chat. Switching reuses a live
+worker when its local socket answers, and retires the previous viewer before
+granting media access. No project database is opened by the root manager.
+
+When upgrading the pinned CLI, run the service fixture against both permission
+profiles. It compares the local list and transcript with the native API,
+including messages with an image attachment.
 
 The gateway launches `service.mjs` under the project UID with private HOME,
 TMPDIR, display, PulseAudio socket and authenticated loopback port. A switch
@@ -68,7 +81,7 @@ support. After the initial list, docker exec runs `platform.mjs PROJECT` for
 the connected viewer. The private stream expires after 90 seconds without
 a gateway heartbeat. Losing it leaves the project service running.
 
-Build the gateway and runtime together. Service version 4 uses Docker exec
+Build the gateway and runtime together. Service version 5 uses Docker exec
 for app revisions, events, media status and control. FFmpeg sends H.264 and
 Opus directly to the gateway over the private Docker bridge using
 `APP_SERVER_APP_SURFACE_RTP_URL` and `APP_SERVER_APP_SURFACE_AUDIO_RTP_URL`.

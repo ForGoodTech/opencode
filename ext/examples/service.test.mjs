@@ -249,6 +249,18 @@ try {
     const history = await run({type:'oc.history',session});
     assert.ok(history.some(e=>e.attachments===1));
     assert.ok(!JSON.stringify(history).includes(pixel));
+    // Compare the exact public transcript and list to the pinned server
+    // while its SQLite WAL is active. The reader never gets the API config.
+    const reader=start('navigation');
+    let output='';
+    reader.stdout.setEncoding('utf8').on('data',chunk=>{output+=chunk;});
+    const finished=once(reader,'close');
+    reader.stdin.end('{}\n'+JSON.stringify({session})+'\n');
+    assert.equal((await finished)[0],0);
+    const local=output.trim().split('\n').map(line=>JSON.parse(line));
+    const cut=local.findIndex(e=>e.kind==='done');
+    assert.deepEqual(local.slice(0,cut),(await run({type:'oc.list'})).filter(e=>e.kind==='session'));
+    assert.deepEqual(local.slice(cut+1),history.filter(e=>!['runtime','model'].includes(e.kind)));
     const turns=history.filter(e=>e.kind==='message' && e.role==='user');
     const tailId=history.filter(e=>e.kind==='message').at(-1).messageId;
     assert.equal(picture.find(e=>e.kind==='final').turnId,turns.at(-1).messageId);
