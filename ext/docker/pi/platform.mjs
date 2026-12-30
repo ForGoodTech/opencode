@@ -13,6 +13,7 @@ const refresh = mirror(process.cwd(),process.argv[2],frame=>{
     emit(frame);
 });
 const media = createConnection(endpoint);
+if (process.env.SURESTINFO_PORT) media.on('close',()=>process.exit(0));
 media.on('error',()=>emit({kind:'media',error:'Media service unavailable.'}));
 media.on('connect',()=>media.write('{"action":"subscribe"}\n'));
 createInterface({input:media}).on('error',()=>media.destroy()).on('line',line=>{
