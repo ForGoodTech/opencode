@@ -121,7 +121,8 @@ async function command(request,config,signal,emit) {
         reply = {error:error instanceof Refusal ? error.message :
             'Team action failed. Refresh status and check the project storage before retrying.'};
     }
-    const chars = Array.from(JSON.stringify(reply));
+    // Integrity evidence stays in the project. The browser displays paths and outcomes.
+    const chars = Array.from(JSON.stringify(reply,(key,value)=>key==='hashes' ? undefined : value));
     for (let i=0; i<chars.length; i+=1600) emit({kind:'team',text:chars.slice(i,i+1600).join('')});
 }
 

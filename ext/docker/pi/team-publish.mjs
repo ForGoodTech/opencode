@@ -42,12 +42,18 @@ function copy(root,target) {
     visit('app-surface');
 }
 
+function current(root) {
+    const path=join(root,'app-surface');
+    if (fs.lstatSync(path,{throwIfNoEntry:false})?.isDirectory() && !fs.readdirSync(path).length) return;
+    return snapshot(root,'team');
+}
+
 export function publication(root,mutation) {
     const live=join(root,'app-surface');
     const evolve=mutation==='evolve-app';
-    const before=snapshot(root,'team');
+    const before=current(root);
     const data=before?.shell.data;
-    if (!evolve && !data) return {blocked:'A data refresh requires an existing app with a state file. Enable application changes to create it.'};
+    if (!evolve && (!data || data==='manifest.json')) return {blocked:'A data refresh requires an existing app with a state file. Enable application changes to create it.'};
     const files=new Map();
     const instructions=[
         'You are the designated publisher. Use si_team_publish with one complete UTF-8 file per call. Paths are relative to the project root app-surface folder.',
@@ -86,7 +92,7 @@ export function publication(root,mutation) {
                 requireValue(name==='manifest.json' || name===shell.data || Object.hasOwn(shell.files,name),
                     'Declare staged assets in manifest.json.');
             }
-            requireValue(revision(snapshot(root,'team'))===revision(before),'The app changed during this run. Review before retrying.');
+            requireValue(revision(current(root))===revision(before),'The app changed during this run. Review before retrying.');
             if (!evolve || (files.size===1 && files.has(data))) {
                 requireValue(shell.revision===before.shell.revision && state.present,'Data refresh would change the app shell.');
                 fs.renameSync(join(next,data),join(live,data));
@@ -95,7 +101,6 @@ export function publication(root,mutation) {
             for (const [name,text] of files) {
                 console.error(new Date().toISOString()+' - surestinfo.app-surface.child.file-write.'+name+' - '+Buffer.byteLength(text)+' bytes');
             }
-            return [...files.keys()].map(name=>'app-surface/'+name);
         } catch (error) {
             if (error instanceof Refusal) throw error;
             throw new Refusal('App validation or publication failed. Check the manifest, JSON, file sizes and project storage.');
@@ -103,5 +108,5 @@ export function publication(root,mutation) {
             fs.rmSync(tmp,{force:true,recursive:true});
         }
     }
-    return {instructions,stage,commit};
+    return {instructions,stage,commit,paths:()=>[...files.keys()].map(name=>'app-surface/'+name)};
 }

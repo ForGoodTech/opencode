@@ -4,6 +4,8 @@ import {store,roster,Refusal,requireValue} from './team-store.mjs';
 
 const active = job=>['queued','running'].includes(job?.status);
 const enabled = member=>member.state==='enabled';
+const matches=(schedule,member)=>schedule && !schedule.suspended && ['intervalSeconds','timeoutSeconds','mutation','publisher']
+    .every(key=>schedule.execution[key]===member.execution[key]);
 const job = member=>({memberId:member.id,memberName:member.name,runId:randomUUID(),status:'queued'});
 const empty = ()=>({version:'empty',roster:{masterSpecification:'',teamMembers:[]},manualRun:null,
     paused:true,schedules:[],last:[],report:{latestExists:false,latestReport:'',history:[]}});
@@ -21,6 +23,13 @@ export function team(root, ask, idle, now = ()=>Math.floor(Date.now()/1000)) {
         const saved = disk.load();
         if (!saved) {state=empty();return;}
         saved.paused = true;
+        // Legacy registrations predate publishing and could only produce reports.
+        for (const schedule of saved.schedules) {
+            const member=saved.roster.teamMembers.find(m=>m.id===schedule.id);
+            requireValue(member && Number.isInteger(schedule.interval) && schedule.interval>0 && schedule.interval<=31536000,
+                'Invalid saved Team interval.');
+            schedule.execution??={...member.execution,intervalSeconds:schedule.interval,publisher:false,mutation:'data-only'};
+        }
         for (const item of [...saved.last,...(saved.manualRun?.jobs||[]),...saved.schedules.map(s=>s.last)]) {
             if (active(item)) Object.assign(item,{status:'interrupted',endedAt:now()});
         }
@@ -30,8 +39,9 @@ export function team(root, ask, idle, now = ()=>Math.floor(Date.now()/1000)) {
     function status(project) {
         const members = state.roster.teamMembers.map(member=>{
             const schedule = state.schedules.find(s=>s.id===member.id);
-            return {id:member.id,name:member.name,desiredState:member.state,execution:member.execution,
-                registered:!!schedule,schedulerRunning:!!recurring,nextRunAt:schedule?.next,
+            return {id:member.id,name:member.name,desiredState:member.state,execution:schedule?.execution||member.execution,
+                settingsPending:!!schedule && !matches(schedule,member),
+                registered:!!schedule,schedulerRunning:!!recurring && !schedule?.suspended,nextRunAt:schedule?.suspended ? null : schedule?.next,
                 lastRun:state.last.find(item=>item.memberId===member.id),
                 lastScheduledRun:schedule?.last||null};
         });
@@ -39,8 +49,17 @@ export function team(root, ask, idle, now = ()=>Math.floor(Date.now()/1000)) {
             teamExists:state.version!=='empty',schedulerRunning:!!recurring || !state.schedules.length};
     }
     function pending() {return state.manualRun?.jobs.some(active);}
-    async function run(item,config,signal) {
-        const member = state.roster.teamMembers.find(m=>m.id===item.memberId);
+    function eligible(schedule) {
+        return !schedule.suspended && state.roster.teamMembers.some(m=>m.id===schedule.id && enabled(m));
+    }
+    async function run(item,config,signal,schedule) {
+        const saved = state.roster.teamMembers.find(m=>m.id===item.memberId);
+        // Applying changes grants authority. Saving can revoke it immediately.
+        const member=schedule ? {...saved,execution:{
+            ...schedule.execution,
+            publisher:schedule.execution.publisher===true && saved.execution.publisher,
+            mutation:saved.execution.mutation==='data-only'?'data-only':schedule.execution.mutation
+        }} : saved;
         const controller = new AbortController();
         current = controller;
         const timeout=signal ? Math.min(600,member.execution.timeoutSeconds) : member.execution.timeoutSeconds;
@@ -67,7 +86,7 @@ export function team(root, ask, idle, now = ()=>Math.floor(Date.now()/1000)) {
                 blocked || unchanged ? {outputs:[]} : task.finish(text);
             Object.assign(item,{status:blocked?'blocked':'completed',summary:text.slice(0,4000),...outcome,endedAt:now()});
             if (!blocked && !unchanged) {
-                disk.record(member,item,text,task.files);
+                disk.record(member,item,text,task.files,task.publish);
                 recorded=true;
             }
         } catch(error) {
@@ -93,11 +112,11 @@ export function team(root, ask, idle, now = ()=>Math.floor(Date.now()/1000)) {
         const queued = state.manualRun?.jobs.find(j=>j.status==='queued');
         if (queued && manual) return run(queued,manual);
         if (state.paused || !recurring) return;
-        const next = state.schedules.filter(s=>s.next<=now()).sort((a,b)=>a.next-b.next)[0];
+        const next = state.schedules.filter(s=>s.next<=now() && eligible(s)).sort((a,b)=>a.next-b.next)[0];
         if (!next) return;
         const member = state.roster.teamMembers.find(m=>m.id===next.id);
         next.last = job(member);
-        await run(next.last,recurring);
+        await run(next.last,recurring,undefined,next);
         next.next = now()+next.interval;
         if (next.last.status==='failed' || next.last.status==='timed_out') state.paused = true;
         disk.persist(state);
@@ -118,12 +137,15 @@ export function team(root, ask, idle, now = ()=>Math.floor(Date.now()/1000)) {
         const saved = state.report;
         const changed = saved.latestReport!==markdown;
         if (changed) {
-            disk.report(markdown);
-            saved.history.unshift({title:'Team results',createdAt:date});
+            const id=disk.report(markdown);
+            saved.history.unshift({id,title:'Team results',createdAt:date});
             saved.history = saved.history.slice(0,20);
             Object.assign(saved,{latestExists:true,latestReport:markdown,updatedAt:date});
         }
-        Object.assign(saved,{sourceOutputCount:results.filter(j=>j.outputs?.length).length,checkedAt:date});
+        const notes=results.map(j=>j.memberName+' — '+j.status+
+            (j.outputs?.length ? '\n'+j.outputs.join('\n') : '')).join('\n\n');
+        Object.assign(saved,{executionNotes:notes,runDiagnosticCount:results.length,
+            sourceOutputCount:results.reduce((n,j)=>n+(j.outputs?.length||0),0),checkedAt:date});
         disk.persist(state);
         return {reportSaved:true,reportMarkdown:markdown,reportChanged:changed,checkedAt:date};
     }
@@ -159,13 +181,28 @@ export function team(root, ask, idle, now = ()=>Math.floor(Date.now()/1000)) {
             requireValue(config.tools || !next.roster.teamMembers.some(m=>m.execution.publisher),
                 'This runtime does not allow Team publishing. Check the gateway and account permissions.');
             const previous = state.version==='empty' ? null : state;
-            // A roster edit invalidates all previous execution grants.
-            next.last = state.last.filter(j=>next.roster.teamMembers.some(m=>m.id===j.memberId &&
-                state.roster.teamMembers.some(old=>old.id===m.id && old.workspacePath===m.workspacePath)));
+            // Keep registrations separate from edited settings. Moving or
+            // removing a workspace retires its old registration.
+            const retained=id=>next.roster.teamMembers.some(m=>m.id===id &&
+                state.roster.teamMembers.some(old=>old.id===m.id && old.workspacePath===m.workspacePath));
+            next.last=state.last.filter(j=>retained(j.memberId));
+            next.manualRun=state.manualRun;
+            next.schedules=state.schedules.filter(s=>retained(s.id)).map(schedule=>{
+                const member=next.roster.teamMembers.find(m=>m.id===schedule.id);
+                const {publisher,mutation}=member.execution;
+                const applied=schedule.execution;
+                // Re-enabling a member or restoring permissions later must
+                // never silently reactivate a withdrawn registration.
+                const suspended=schedule.suspended || !enabled(member) || !next.roster.masterSpecification.trim() ||
+                    (applied.publisher && (!publisher || (applied.mutation==='evolve-app' && mutation==='data-only')));
+                return {...schedule,suspended};
+            });
+            next.paused=state.paused || next.schedules.every(s=>s.suspended);
             next.report = state.report;
             disk.save(next,previous);
             state = next;
-            manual = recurring = undefined;
+            manual=undefined;
+            if (!next.schedules.length) recurring=undefined;
             return {data:{version:state.version},version:state.version};
         }
         if (action==='delete') {
@@ -195,10 +232,14 @@ export function team(root, ask, idle, now = ()=>Math.floor(Date.now()/1000)) {
             let schedules = state.schedules;
             if (action==='start') {
                 requireValue(members.every(m=>m.execution.intervalSeconds),'Save a repeat interval for every enabled agent first.');
-                schedules = members.map(m=>state.schedules.find(s=>s.id===m.id && s.interval===m.execution.intervalSeconds) ||
-                    {id:m.id,interval:m.execution.intervalSeconds,next:now()+m.execution.intervalSeconds});
+                const updates=members.map(m=>{
+                    const old=state.schedules.find(s=>s.id===m.id);
+                    return matches(old,m) ? old : {id:m.id,interval:m.execution.intervalSeconds,
+                        execution:m.execution,next:now()+m.execution.intervalSeconds,last:old?.last};
+                });
+                schedules=[...updates,...state.schedules.filter(s=>!members.some(m=>m.id===s.id))];
             }
-            requireValue(schedules.length,'Apply schedules first.');
+            requireValue(schedules.some(eligible),'Apply schedules first.');
             const updated = {...state,paused:false,schedules:state.paused ? schedules.map(s=>({...s,next:now()+s.interval})) : schedules};
             disk.persist(updated);
             state = updated;
@@ -209,7 +250,8 @@ export function team(root, ask, idle, now = ()=>Math.floor(Date.now()/1000)) {
     return {
         handle,tick,
         get running(){return !!current;},
-        get scheduled(){return !!state && (pending() || (!state.paused && !!recurring));},
+        get scheduled(){return !!state && (pending() || (!state.paused && !!recurring &&
+            state.schedules.some(eligible)));},
         stop(){if (state) pause();}
     };
 }

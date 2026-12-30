@@ -131,7 +131,7 @@ export function store(project) {
         requireValue(!info(path),'This run was already submitted.');
         fs.writeFileSync(path,'',{flag:'wx',mode:0o600});
     }
-    function record(member,item,markdown,files=new Map()) {
+    function record(member,item,markdown,files=new Map(),publish) {
         const path = workspace(member);
         requireValue(/^[a-f0-9-]{36}$/.test(item.runId),'Invalid Team run ID.');
         const runs = directory(join(directory(join(path,'results')),'runs'));
@@ -141,6 +141,8 @@ export function store(project) {
             if (markdown) write(join(tmp,'report.md'),markdown);
             for (const [name,text] of files) write(join(tmp,name),text);
             write(join(tmp,'receipt.json'),JSON.stringify(item));
+            // Verify that all member artifacts can be stored before swapping the live app.
+            publish?.();
             fs.renameSync(tmp,target);
         } finally {
             fs.rmSync(tmp,{recursive:true,force:true});
@@ -149,7 +151,14 @@ export function store(project) {
     }
     function report(markdown) {
         owned();
+        const results=directory(join(root,'results'));
+        const history=directory(join(results,'history'));
+        const id=randomUUID();
+        write(join(history,id+'.md'),markdown);
+        write(join(results,'latest.md'),markdown);
         write(join(root,'report.md'),markdown);
+        requireValue(read(join(results,'latest.md'))===markdown,'Could not verify the saved Team report.');
+        return id;
     }
     function remove() {
         owned();
