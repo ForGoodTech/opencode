@@ -50,7 +50,7 @@ export function captureVideos() {
                 probes++;
                 const result=JSON.parse(execFileSync('ffprobe',['-v','error','-protocol_whitelist','file','-f','mov',
                     '-show_entries','stream=codec_type:format=duration','-of','json','/proc/self/fd/3'],
-                    {stdio:['ignore','pipe','ignore',fd],timeout:900,maxBuffer:8192}));
+                    {stdio:['ignore','pipe','ignore',fd],timeout:1400,maxBuffer:8192}));
                 if (result.streams?.some(stream=>stream.codec_type==='video') &&
                     Number(result.format?.duration)>0 && identity(fs.fstatSync(fd,{bigint:true}))===version) saved.push(name);
             } catch {

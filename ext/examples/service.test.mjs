@@ -326,7 +326,7 @@ try {
     assert.ok(rename.some(e=>e.kind==='renamed' && e.session===session && e.title==='Renamed thread'));
     const deadline=await run({type:'oc.prompt',text:'Deadline demo with saved video',agent:'build',model:'test/slow'},false,Date.now()+7000);
     assert.equal(deadlineSaved,true);
-    assert.deepEqual(deadline.find(e=>e.kind==='fault'),{kind:'fault',code:'turn-deadline',files:['uploads/deadline.mp4']});
+    assert.deepEqual(deadline.find(e=>e.kind==='fault'),{kind:'fault',code:'turn-deadline',savedVideos:['uploads/deadline.mp4']});
     assert.ok((await readFile(join(home,'uploads','deadline.mp4'))).length);
     await run({type:'oc.delete',session:deadline.find(e=>e.kind==='created').session});
     assert.equal(await pid(),first);

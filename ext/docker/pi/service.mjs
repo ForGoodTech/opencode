@@ -213,7 +213,7 @@ async function serve(line, emit, controller) {
         if (err.message === 'abort failed') await stop();
         const code=signal.reason==='turn-deadline' ? 'turn-deadline' : signal.aborted ? 'cancelled' : stage;
         const files=code==='turn-deadline' && saved ? saved() : undefined;
-        emit({kind:'fault',code,files});
+        emit({kind:'fault',code,savedVideos:files});
     } finally {
         clearTimeout(timer);
         pictures?.reset();
