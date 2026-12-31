@@ -1,0 +1,79 @@
+import { once } from 'node:events';
+import { createServer, request } from 'node:http';
+import { randomUUID } from 'node:crypto';
+
+const socketPath = '/run/surestinfo-connections/github-mcp.sock';
+const states = new Set(['connected','disabled','failed','needs_auth','needs_client_registration']);
+
+// The native client uses a private loopback endpoint. Only the gateway
+// authorizes the project UID and adds a PAT to requests for GitHub.
+export async function github() {
+    const key = randomUUID();
+    const server = createServer((req,res)=>{
+        if (req.headers.authorization!==key || req.headers.origin || req.url!=='/') return res.writeHead(403).end();
+        const headers = {...req.headers};
+        delete headers.authorization;
+        const upstream = request({socketPath,method:req.method,headers}, reply=>{
+            res.writeHead(reply.statusCode,reply.headers);
+            reply.pipe(res);
+            reply.on('error',()=>res.destroy());
+        });
+        upstream.on('error',()=>res.headersSent ? res.destroy() : res.writeHead(502).end());
+        res.on('close',()=>upstream.destroy());
+        req.pipe(upstream);
+    });
+    server.listen(0,'127.0.0.1');
+    await once(server,'listening');
+    server.unref();
+    return revision=>({type:'remote',url:'http://127.0.0.1:'+server.address().port+'/',oauth:false,
+        headers:{Authorization:key,'X-SurestInfo-MCP-Revision':revision},timeout:6000});
+}
+
+export function configureMcp(options, config, git) {
+    const mcp = options.mcp = {...options.mcp};
+    const defaults = !config.permission && !config.tools && !config.agent?.build?.permission && !config.agent?.build?.tools;
+    const grants = {};
+    if (!Object.hasOwn(mcp,'playwright')) {
+        mcp.playwright = {type:'local',command:['playwright-mcp','--headless','--isolated',
+            '--executable-path','/usr/bin/chromium','--no-sandbox'],timeout:6000};
+        grants['playwright_*'] = 'allow';
+        // Playwright's Node-code tool would bypass OpenCode's shell policy.
+        grants['playwright_browser_run_code*'] = 'deny';
+    }
+    if (git && !Object.hasOwn(mcp,'github')) {
+        mcp.github = git;
+        grants['github_*'] = 'allow';
+    }
+    if (defaults && Object.keys(grants).length) {
+        options.agent = {...options.agent,build:{...options.agent?.build,permission:{...options.agent?.build?.permission,...grants}}};
+    }
+}
+
+function safeLabel(value) {
+    return typeof value==='string' && !/[\x00-\x1f\x7f]/.test(value) ? value.slice(0,160) : undefined;
+}
+
+export async function settings(api, {action}, model, emit) {
+    if (action==='mcp') {
+        const statuses = await api('/mcp');
+        for (const [name, info] of Object.entries(statuses)) {
+            if (!/^[a-zA-Z0-9_-]{1,80}$/.test(name) || name.startsWith('si_')) continue;
+            emit({kind:'mcp',name,state:states.has(info?.status) ? info.status : 'unchecked'});
+        }
+        return;
+    }
+    const slash = model.indexOf('/');
+    const provider = model.slice(0,slash);
+    const id = model.slice(slash+1);
+    const [health, registry] = await Promise.all([api('/global/health'),api('/config/providers').catch(()=>null)]);
+    const source = registry?.providers?.find(item=>item.id===provider);
+    const entry = source?.models?.[id];
+    const cost = entry?.cost;
+    const rates = Object.fromEntries(Object.entries({input:cost?.input,output:cost?.output,
+        cacheRead:cost?.cache?.read,cacheWrite:cost?.cache?.write}).filter(([,value])=>Number.isFinite(value) && value>=0));
+    // V1 normalizes absent prices to zero. Only a priced catalog entry can
+    // establish that those zero components were part of a published rate.
+    emit({kind:'settings',model,version:safeLabel(health?.version),provider:safeLabel(source?.name),
+        name:safeLabel(entry?.name),context:Number.isSafeInteger(entry?.limit?.context) ? entry.limit.context : undefined,
+        rates:Object.values(rates).some(value=>value>0) ? rates : undefined});
+}
