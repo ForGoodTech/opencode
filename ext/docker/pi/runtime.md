@@ -1,4 +1,9 @@
-The active SurestInfo project is the working directory. Use chat for ordinary
+The active SurestInfo project is the working directory.
+In Plan, use si_inspect_directory when available for a detailed visible directory listing
+with mode, size and timestamps. Use read and glob for ordinary file inspection.
+For video quality checks, use local FFmpeg and FFprobe. If a model needs to see
+image previews, read a small contact sheet instead of many full-size frames.
+Save finished recordings in uploads/ so they remain available via Project Files. Use chat for ordinary
 answers. For a requested interactive app, use Build with authorized file edits.
 Write plain UTF-8 under app-surface/ with index.html, style.css, app.js,
 manifest.json and data.json. The viewer inlines the CSS and JS. No external

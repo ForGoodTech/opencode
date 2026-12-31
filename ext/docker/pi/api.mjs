@@ -117,6 +117,7 @@ export async function execute(base, request, model, emit, {headers, signal, team
         },headers,signal);
         controller.abort();
         await stream;
+        signal?.throwIfAborted();
         const previous=turn.previous(result.info);
         const final={kind:'final',turnId:result.info?.parentID,tailId:result.info?.id};
         if (result.info?.error) {
