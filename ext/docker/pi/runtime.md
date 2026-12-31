@@ -40,6 +40,12 @@ the viewer before claiming it.
 
 For saved accounts read /run/surestinfo-connections/guides/connections.md
 and use surestinfo-connection list. Ask which name to use if ambiguous.
+When the user asks to watch a saved website login, open it with
+surestinfo-connection website --visible --name NAME. It selects the project
+desktop as the video source. Use surestinfo-connection browser '{"action":"inspect"}'
+and the guide’s credential, click, navigation and close actions, one per shell
+call, in that same window. Verify video in the viewer. The presenter reports
+paired for a single recording supplying both audio and video.
 Use accounts only for the requested site and task. Keep public browsing
 separate. Never expose credentials, browser storage or authentication URLs
 in logs, prompts or project files. Only use credential actions at the saved
