@@ -20,6 +20,7 @@ import {captureVideos} from './saved-video.mjs';
 import {media} from './media.mjs';
 import {capturePresentation,presentationFile} from './presentation.mjs';
 import { prepare } from './config.mjs';
+import { configureMcp, github } from './settings.mjs';
 
 const platform = process.env.SURESTINFO_PLATFORM==='1';
 const connections = platform && process.env.SURESTINFO_CONNECTIONS==='1';
@@ -135,7 +136,7 @@ async function serve(line, emit, controller) {
         input=JSON.parse(line);
         if (input.local===true && input.request.type==='oc.list') {
             const {model,models}=prepare(input);
-            emit({kind:'runtime',state:'running',workspace:true,files:true,team:true,rewind:true,platform,events:platform,connections,writes});
+            emit({kind:'runtime',state:'running',settings:true,workspace:true,files:true,team:true,rewind:true,platform,events:platform,connections,writes});
             emit({kind:'models',models});
             return emit({kind:'model',model});
         }
@@ -181,17 +182,18 @@ async function serve(line, emit, controller) {
         options.agent = {...options.agent,'surestinfo-team':{
             mode:'subagent',hidden:true,permission:{'*':'deny'}
         }};
+        configureMcp(options,input.config,git && input.githubRevision ? git(input.githubRevision) : undefined);
         if (input.request.type==='oc.team') {
             await command(input.request,{model,options,tools},signal,emit);
             return;
         }
-        if (coordinator.running && (input.request.type!=='oc.list' || current!==JSON.stringify(options))) {
+        if (coordinator.running && (!['oc.list','oc.settings'].includes(input.request.type) || current!==JSON.stringify(options))) {
             return emit({kind:'fault',code:'busy'});
         }
         stage = 'startup';
         const reused = await ready(options, signal);
         signal.throwIfAborted();
-        emit({kind:'runtime', state:'running', reused, workspace:true, files:true, team:true, rewind:true, platform, events:platform, connections, writes});
+        emit({kind:'runtime', state:'running', reused, settings:true, workspace:true, files:true, team:true, rewind:true, platform, events:platform, connections, writes});
         if (input.request.type === 'oc.list') emit({kind:'models', models});
         stage = 'request';
         const present=platform && writes && input.request.type==='oc.prompt' && input.request.agent==='build'
@@ -228,6 +230,7 @@ if (process.env.SURESTINFO_PORT) {
     for (const file of ['opencode-media.sock','surestinfo-opencode.sock']) rmSync(tmpdir()+'/'+file,{force:true});
 }
 const inspect = platform ? await inspection() : null;
+const git = connections ? await github() : null;
 const bridge = writes ? await endpoint() : null;
 const pictures = writes && process.env.SURESTINFO_IMAGES==='1' ? await images() : null;
 const shutdown = platform ? media() : null;
