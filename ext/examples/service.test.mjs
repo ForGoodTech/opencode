@@ -1,9 +1,9 @@
 // Native integration test. Inference stays on loopback and uses no real key.
 import assert from 'node:assert/strict';
-import {spawn} from 'node:child_process';
+import {execFileSync,spawn} from 'node:child_process';
 import {once} from 'node:events';
 import {createServer} from 'node:http';
-import {mkdtemp,readdir,rm,readFile,writeFile} from 'node:fs/promises';
+import {copyFile,mkdtemp,readdir,rm,readFile,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {existsSync} from 'node:fs';
 import {join} from 'node:path';
@@ -48,6 +48,9 @@ function tool(name, args, id) {
         name,arguments:JSON.stringify(args)}}]},null],[{},'tool_calls']];
 }
 let plan;
+let inspected;
+let preview;
+let deadlineSaved=false;
 const card='Generate a photo realistic happy new year card. Present it to the app surface for me to copy.';
 const patches=new Set();
 const pixel = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
@@ -57,6 +60,10 @@ const mock = createServer(async (req,res)=>{
     const {model,tools} = JSON.parse(input);
     if (input.includes('Perform only this Team member')) teamTools = tools || [];
     if (input.includes('Check plan tools')) plan=tools.map(t=>t.function.name);
+    if (input.includes('Deadline demo with saved video') && !deadlineSaved) {
+        await copyFile(join(home,'test.mp4'),join(home,'uploads','deadline.mp4'));
+        deadlineSaved=true;
+    }
     count++;
     if (input.includes(pixel)) received = true;
     if (model==='empty') {
@@ -65,6 +72,18 @@ const mock = createServer(async (req,res)=>{
     }
     res.writeHead(200,{'Content-Type':'text/event-stream'});
     let frames=[[{role:'assistant',content:'Hello'},null],[{content:' again'},null],[{},'stop']];
+    if (input.includes('Check plan tools')) {
+        if (inspected===undefined) {
+            inspected=false;
+            frames=tool('si_inspect_directory',{path:'.'},'inspection');
+        } else inspected=input.includes('test-preview.png') && input.includes('modified');
+    }
+    if (input.includes('Test visual tool preview')) {
+        if (preview===undefined) {
+            preview=false;
+            frames=tool('read',{filePath:join(home,'test-preview.png')},'image-read');
+        } else preview=input.includes('data:image/jpeg;base64,');
+    }
     if (!staged && input.includes('Perform only this Team member')) {
         staged=true;
         const run=input.match(/Use run ([0-9a-f-]{36})/)[1];
@@ -149,8 +168,10 @@ globalThis.fetch=(url,opts)=>{
     return Response.json({data:[{b64_json:'${pixel}'}]});
 };
 `);
+execFileSync('ffmpeg',['-v','error','-f','lavfi','-i','color=blue:s=800x600','-frames:v','1','-threads','1',join(home,'test-preview.png')]);
+execFileSync('ffmpeg',['-v','error','-f','lavfi','-i','color=blue:s=64x64','-t','0.5','-threads','1',join(home,'test.mp4')]);
 const service = start('service');
-async function run(request, cancel=false) {
+async function run(request, cancel=false, deadline) {
     const client = start('client');
     const timeout = setTimeout(()=>client.kill(),request.text===movie ? 180000 : 90000);
     let output='';
@@ -161,7 +182,7 @@ async function run(request, cancel=false) {
             client.stdin.write('cancel\n');
         }
     });
-    client.stdin.write(JSON.stringify({config,request})+'\n');
+    client.stdin.write(JSON.stringify({config,request,deadline})+'\n');
     const [code] = await once(client,'close');
     clearTimeout(timeout);
     assert.equal(code,0);
@@ -229,8 +250,13 @@ try {
     assert.equal((await readFile(join(home,'app-surface/gpt.txt'),'utf8')).trim(),'patched');
     assert.ok(!existsSync(join(home,'outside.txt')));
     const review=await run({type:'oc.prompt',text:'Check plan tools',agent:'plan',model:'test/local'});
+    assert.ok(plan.includes('si_inspect_directory'));
+    assert.equal(inspected,true,'Plan must return project metadata from the tool');
     assert.ok(!plan.some(name=>name.startsWith('si_team_') || ['write','edit','bash','apply_patch','surestinfo_generate_image'].includes(name)));
     await run({type:'oc.delete',session:review.find(e=>e.kind==='created').session});
+    const vision=await run({type:'oc.prompt',text:'Test visual tool preview',agent:'plan',model:'test/local'});
+    assert.equal(preview,true,'the provider must receive a bounded JPEG instead of the tool PNG');
+    await run({type:'oc.delete',session:vision.find(e=>e.kind==='created').session});
     const image=await run({type:'oc.prompt',text:card,agent:'build',model:'test/gpt-6.3-astra'});
     assert.ok(generated,'Build should offer image generation');
     if (studio) {
@@ -298,6 +324,11 @@ try {
     assert.equal(await readFile(join(home,'app-surface/index.html'),'utf8'),previous);
     const rename=await run({type:'oc.rename',session,text:'Renamed thread'});
     assert.ok(rename.some(e=>e.kind==='renamed' && e.session===session && e.title==='Renamed thread'));
+    const deadline=await run({type:'oc.prompt',text:'Deadline demo with saved video',agent:'build',model:'test/slow'},false,Date.now()+7000);
+    assert.equal(deadlineSaved,true);
+    assert.deepEqual(deadline.find(e=>e.kind==='fault'),{kind:'fault',code:'turn-deadline',files:['uploads/deadline.mp4']});
+    assert.ok((await readFile(join(home,'uploads','deadline.mp4'))).length);
+    await run({type:'oc.delete',session:deadline.find(e=>e.kind==='created').session});
     assert.equal(await pid(),first);
     assert.ok(Number.isSafeInteger(first) && first > 1);
     process.kill(-first, 'SIGKILL'); // Include the npm launcher and its native child.
