@@ -374,5 +374,6 @@ try {
     if (service.exitCode===null && service.signalCode===null) await once(service,'close');
     mock.closeAllConnections();
     mock.close();
-    await rm(home,{recursive:true,force:true});
+    // Chromium may still finish writing its temporary profile after the service exits.
+    await rm(home,{recursive:true,force:true,maxRetries:5,retryDelay:100});
 }
