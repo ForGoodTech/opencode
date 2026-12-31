@@ -50,11 +50,14 @@ function tool(name, args, id) {
 let plan;
 let inspected;
 let preview;
+let browsed;
+let browserTools;
 let deadlineSaved=false;
 const card='Generate a photo realistic happy new year card. Present it to the app surface for me to copy.';
 const patches=new Set();
 const pixel = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
 const mock = createServer(async (req,res)=>{
+    if (req.method==='GET') return res.writeHead(200,{'Content-Type':'text/html'}).end('<title>Browser MCP test page</title>');
     let input='';
     for await (const chunk of req) input+=chunk;
     const {model,tools} = JSON.parse(input);
@@ -83,6 +86,15 @@ const mock = createServer(async (req,res)=>{
             preview=false;
             frames=tool('read',{filePath:join(home,'test-preview.png')},'image-read');
         } else preview=input.includes('data:image/jpeg;base64,');
+    }
+    if (input.includes('Check Playwright tool')) {
+        if (browsed===undefined) {
+            browsed=false;
+            browserTools=tools.map(t=>t.function.name);
+            if (browserTools.includes('playwright_browser_navigate')) {
+                frames=tool('playwright_browser_navigate',{url:'http://127.0.0.1:'+mock.address().port},'browser');
+            }
+        } else browsed=input.includes('Browser MCP test page');
     }
     if (!staged && input.includes('Perform only this Team member')) {
         staged=true;
@@ -147,7 +159,8 @@ const config = {
     allowedModels:['test/local','test/gpt-6.3-astra','test/empty','test/slow'],
     provider:{opencode:{options:{apiKey:'fixture',baseURL:'https://opencode.ai/inference/openai/v1'}},test:{npm:'@ai-sdk/openai-compatible',name:'Mock',
         options:{baseURL:'http://127.0.0.1:'+mock.address().port+'/v1',apiKey:'fixture'},
-        models:{'gpt-6.3-astra':{name:'GPT fixture'},local:{name:'Local',attachment:true,modalities:{input:['text','image'],output:['text']}},empty:{name:'Empty'},slow:{name:'Slow'}}}}
+        models:{'gpt-6.3-astra':{name:'GPT fixture'},local:{name:'Local',attachment:true,modalities:{input:['text','image'],output:['text']},
+            cost:{input:2.5,output:10,cache_read:0.25,cache_write:0.5},limit:{context:200000,output:10000}},empty:{name:'Empty'},slow:{name:'Slow'}}}}
 };
 // Record the process identity across requests and simulate a server failure.
 const binary = process.env.PATH.split(':').map(dir=>join(dir,'opencode')).find(existsSync);
@@ -200,6 +213,14 @@ try {
     assert.equal(list.find(e=>e.kind==='runtime').files,true);
     assert.equal(list.find(e=>e.kind==='runtime').platform,true);
     const first = await pid();
+    const overview = (await run({type:'oc.settings',action:'status',model:'test/local'})).find(e=>e.kind==='settings');
+    assert.equal(overview.provider,'Mock');
+    assert.equal(overview.context,200000);
+    assert.deepEqual(overview.rates,{input:2.5,output:10,cacheRead:0.25,cacheWrite:0.5});
+    const mcp = await run({type:'oc.settings',action:'mcp'});
+    assert.deepEqual(mcp.find(e=>e.name==='playwright'),{kind:'mcp',name:'playwright',state:'connected'});
+    assert.equal(mcp.some(e=>e.name==='si_team'),false);
+    assert.equal(count,0);
     const request={type:'oc.prompt',text:'hello',model:'test/empty'};
     async function action(action,fields={}) {
         const frames=await run({type:'oc.team',project:'demo',action,...fields});
@@ -344,6 +365,9 @@ try {
     assert.ok(rotated.some(e=>e.session===session && e.title==='Renamed thread' && e.createdAt>0));
     assert.ok((await run({type:'oc.delete',session})).some(e=>e.kind==='deleted' && e.session===session));
     assert.ok(!(await run({type:'oc.list'})).some(e=>e.session===session));
+    await run({type:'oc.prompt',text:'Check Playwright tool',agent:'build'});
+    assert.equal(browsed,true);
+    assert.equal(browserTools.some(name=>name.startsWith('playwright_browser_run_code')),false);
     console.log('Persistent OpenCode billing failure, recovery, cancellation, rotation and history passed');
 } finally {
     service.kill();

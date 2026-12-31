@@ -1,6 +1,7 @@
 import {message} from './native-request.mjs';
 import {history,observe,reply} from './turns.mjs';
 import {images} from './files.mjs';
+import {settings} from './settings.mjs';
 // OpenCode v1 sessions and message parts are native to this runtime.
 // Pass only fixed categories across the boundary. Provider messages can
 // contain account identifiers, response bodies and credential material.
@@ -17,12 +18,17 @@ function failure(error) {
 }
 
 export async function execute(base, request, model, emit, {headers, signal, team, permissions=[]} = {}) {
-    async function api(path, body, method = body === undefined ? 'GET' : 'POST') {
-        const response = await fetch(base + path, body === undefined ? {method, headers, signal} : {
-            method, headers:{...headers,'content-type':'application/json'}, body:JSON.stringify(body), signal
+    async function api(path, body, method = body === undefined ? 'GET' : 'POST', requestSignal = signal) {
+        const response = await fetch(base + path, body === undefined ? {method, headers, signal:requestSignal} : {
+            method, headers:{...headers,'content-type':'application/json'}, body:JSON.stringify(body), signal:requestSignal
         });
         if (!response.ok) throw Error('OpenCode request failed');
         return response.json();
+    }
+    if (request.type==='oc.settings') {
+        const limit = AbortSignal.timeout(12000);
+        const deadline = signal ? AbortSignal.any([limit,signal]) : limit;
+        return settings(path=>api(path,undefined,'GET',deadline),request,model,emit);
     }
     // Bound each frame even for JSON-escaped control characters and emoji.
     function text(kind, value) {
