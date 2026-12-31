@@ -1,3 +1,4 @@
+import {message} from './native-request.mjs';
 import {history,observe,reply} from './turns.mjs';
 import {images} from './files.mjs';
 // OpenCode v1 sessions and message parts are native to this runtime.
@@ -7,13 +8,15 @@ function failure(error) {
     const code = error.data?.statusCode;
     if (code === 402 && /balance is empty/i.test(error.data?.message || '')) return 'balance';
     if ([400,401,402,403,404,429].includes(code)) return String(code);
+    if (code===408 || code===504) return 'timeout';
     if (code >= 500 && code <= 599) return 'upstream';
+    if (error.name === 'ProviderModelNotFoundError' || error.name === 'ModelNotFoundError') return '404';
     if (error.name === 'ProviderAuthError') return '401';
     if (error.name === 'MessageAbortedError') return 'cancelled';
     return 'generation';
 }
 
-export async function execute(base, request, model, emit, {headers, signal, team} = {}) {
+export async function execute(base, request, model, emit, {headers, signal, team, permissions=[]} = {}) {
     async function api(path, body, method = body === undefined ? 'GET' : 'POST') {
         const response = await fetch(base + path, body === undefined ? {method, headers, signal} : {
             method, headers:{...headers,'content-type':'application/json'}, body:JSON.stringify(body), signal
@@ -57,7 +60,10 @@ export async function execute(base, request, model, emit, {headers, signal, team
     catch { return emit({kind:'fault',code:'attachment'}); }
     let id = request.session;
     if (!id && request.type === 'oc.prompt') {
-        const created = await api('/session', team ? {title:'SurestInfo Team',permission:[{permission:'*',pattern:'*',action:'deny'}]} : {title:request.text.trim().slice(0,72)});
+        const created = await api('/session', team ? {title:'SurestInfo Team',permission:[
+            {permission:'*',pattern:'*',action:'deny'},
+            ...permissions.map(permission=>({permission,pattern:'*',action:'allow'}))
+        ]} : {title:request.text.trim().slice(0,72)});
         id = created.id;
         session('created', created);
     }
@@ -100,15 +106,15 @@ export async function execute(base, request, model, emit, {headers, signal, team
             method:'POST', headers, signal:AbortSignal.timeout(5000)
         }).then(res=>res.ok, ()=>false);
     }
-    signal?.throwIfAborted();
     signal?.addEventListener('abort', abort, {once:true});
     try {
+        signal?.throwIfAborted();
         const split = model.indexOf('/');
-        const result = await api(path, {
+        const result = await message(base+path, {
             agent:request.agent,
             model:{providerID:model.slice(0,split), modelID:model.slice(split+1)},
             parts:[{type:'text',text:request.text},...attachments]
-        });
+        },headers,signal);
         controller.abort();
         await stream;
         const previous=turn.previous(result.info);
@@ -121,6 +127,11 @@ export async function execute(base, request, model, emit, {headers, signal, team
         }
         emit(final);
         reply(previous,result,text);
+    } catch (error) {
+        if (!stopping) abort();
+        if (!signal || signal.aborted) throw error;
+        const timed=error.name==='TimeoutError' || ['UND_ERR_HEADERS_TIMEOUT','UND_ERR_BODY_TIMEOUT','ETIMEDOUT'].includes(error.cause?.code);
+        emit({kind:'fault',code:timed?'timeout':'native'});
     } finally {
         signal?.removeEventListener('abort', abort);
         controller.abort();

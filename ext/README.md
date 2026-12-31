@@ -20,6 +20,7 @@ submodule and owns the WebRTC gateway, operator configuration and browser UI.
 - examples/surface.test.mjs tests app mirroring and filesystem limits.
 - examples/media.test.mjs uses an isolated X display, PulseAudio and FFmpeg.
 - examples/team.test.mjs checks roster ownership, scheduling, cancellation and recovery.
+- examples/team-{work,app,schedule}.test.mjs check member tools, dependencies, publication and grants.
 - opencode-upgrade/check.mjs checks the release pins, API routes and events.
 
 ## Verify and upgrade
@@ -33,6 +34,9 @@ node opencode-upgrade/check.mjs
 node examples/smoke.test.mjs
 node examples/service.test.mjs
 node examples/team.test.mjs
+node examples/team-work.test.mjs
+node examples/team-app.test.mjs
+node examples/team-schedule.test.mjs
 node examples/files.test.mjs
 node examples/surface.test.mjs
 node examples/media.test.mjs

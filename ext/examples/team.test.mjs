@@ -25,15 +25,15 @@ const send = (action,fields={})=>coordinator.handle({action,project:'demo',versi
 const status = async ()=>(await send('status')).data;
 try {
     write('AGENTS.md','Original');
-    respond = ()=>JSON.stringify({teamMembers:[{...first,execution:{publisher:true}}]});
-    const proposed = JSON.parse((await send('form',{text:'Suggest a writer'})).content).teamMembers[0];
+    respond = ()=>JSON.stringify({agents:[{...first,execution:{publisher:true}}]});
+    const proposed = JSON.parse((await send('form',{text:'Suggest a writer'})).content).agents[0];
     assert.equal(proposed.state,'draft');
     assert.equal(proposed.execution.publisher,false);
     assert.notEqual(proposed.id,first.id);
     assert.equal((await send('load')).version,'empty');
     assert.equal(fs.existsSync(join(root,'team')),false);
     for(const invalid of [{id:'../other'},{workspaceName:'..'},{execution:{intervalSeconds:-1}},
-        {execution:{publisher:true}},{execution:{mutation:'evolve-app'}},{execution:{timeoutSeconds:0}}]) {
+        {execution:{publisher:true}},{execution:{mutation:'invalid'}},{execution:{timeoutSeconds:0}}]) {
         await assert.rejects(send('save',save({...first,...invalid})));
     }
     await assert.rejects(send('save',save(first,{...second,workspaceName:'first'})));
@@ -60,9 +60,22 @@ try {
     assert.match(calls[1],/Done/);
     assert.deepEqual((await status()).manualRun.jobs.map(j=>j.status),['completed','completed']);
     await assert.rejects(send('run-team',{jobId:'run-1'}),/already/);
+    respond=()=>JSON.stringify({reportMarkdown:'Verified findings',executionNotes:'Two agents finished.'});
     assert.equal(JSON.parse((await send('report')).content).reportChanged,true);
+    respond=()=>JSON.stringify({reportMarkdown:'',executionNotes:'Nothing new.'});
     assert.equal(JSON.parse((await send('report')).content).reportChanged,false);
-    assert.equal((await send('results')).data.latestReport,read('team/report.md'));
+    assert.match(calls.pop(),/Synthesize/);
+    assert.match(calls.pop(),/report.md/);
+    respond=()=>'Done';
+    const report=(await send('results')).data;
+    assert.equal(report.latestReport,'Verified findings');
+    assert.equal(report.latestReport,read('team/report.md'));
+    assert.equal(report.latestReport,read('team/results/latest.md'));
+    assert.equal(report.history.length,1);
+    assert.equal(read('team/results/history/'+report.history[0].id+'.md'),report.latestReport);
+    assert.match(report.executionNotes,/report.md/);
+    await assert.rejects(send('start'),/every enabled/);
+    version=(await send('save',save(first,draft,{...second,execution:{intervalSeconds:300}}))).version;
     await send('start');
     time += 59;
     await coordinator.tick();
@@ -94,7 +107,19 @@ try {
     assert.equal(calls.length,5);
     await send('resume');
     version = (await send('save',save(first))).version;
-    assert.equal((await status()).members[0].registered,false);
+    assert.equal((await status()).members[0].registered,true);
+    const next=(await status()).members[0].nextRunAt;
+    version=(await send('save',save({...first,execution:{intervalSeconds:45}}))).version;
+    assert.equal((await status()).members[0].settingsPending,true);
+    assert.equal((await status()).members[0].execution.intervalSeconds,60);
+    assert.equal((await status()).members[0].nextRunAt,next);
+    await send('start');
+    assert.equal((await status()).members[0].execution.intervalSeconds,45);
+    assert.equal((await status()).members[0].nextRunAt,time+45);
+    time+=10;
+    await send('start');
+    assert.equal((await status()).members[0].nextRunAt,time+35);
+    await send('pause');
     assert.equal(fs.existsSync(join(root,'team/workspaces/second')),false);
     fs.unlinkSync(join(root,instructions));
     fs.symlinkSync(join(root,'AGENTS.md'),join(root,instructions));
