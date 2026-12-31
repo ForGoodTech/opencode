@@ -15,6 +15,8 @@ import {Refusal} from './team-store.mjs';
 import {endpoint} from './team-tools.mjs';
 import {team} from './team.mjs';
 import {images} from './image.mjs';
+import {inspection} from './inspection.mjs';
+import {captureVideos} from './saved-video.mjs';
 import {media} from './media.mjs';
 import {capturePresentation,presentationFile} from './presentation.mjs';
 import { prepare } from './config.mjs';
@@ -126,7 +128,8 @@ async function command(request,config,signal,emit) {
     for (let i=0; i<chars.length; i+=1600) emit({kind:'team',text:chars.slice(i,i+1600).join('')});
 }
 
-async function serve(line, emit, signal) {
+async function serve(line, emit, controller) {
+    const {signal}=controller;
     let input;
     try {
         input=JSON.parse(line);
@@ -137,13 +140,21 @@ async function serve(line, emit, signal) {
             return emit({kind:'model',model});
         }
     } catch {return emit({kind:'fault',code:'settings'});}
+    if (!input?.request) return emit({kind:'fault',code:'settings'});
     if (busy) return emit({kind:'fault', code:'busy'});
     busy = true;
     let stage = 'settings';
+    const prompt=input.request.type==='oc.prompt';
+    const deadline=prompt && Number.isSafeInteger(input.deadline) ? input.deadline-Date.now() : 20*60*1000;
+    const timer=setTimeout(()=>controller.abort(prompt?'turn-deadline':'cancelled'),Math.min(20*60*1000,Math.max(0,deadline)));
+    let saved;
     try {
         const {model, models, options} = prepare(input);
         let tools=false;
         if (platform) {
+            options.plugin=[...(options.plugin||[]),new URL('./tool-previews.mjs',import.meta.url).href];
+            // Honor explicit operator permission and tool policy.
+            if (!input.config.permission && !options.tools) inspect?.(options);
             options.instructions = [...(options.instructions||[]),fileURLToPath(new URL('./runtime.md',import.meta.url))];
             if (writes && options.permission.edit===undefined && !options.agent?.build?.permission) {
                 const full = project && options.permission.bash===undefined &&
@@ -185,6 +196,7 @@ async function serve(line, emit, signal) {
         stage = 'request';
         const present=platform && writes && input.request.type==='oc.prompt' && input.request.agent==='build'
             ? capturePresentation() : null;
+        if (platform && writes && prompt && input.request.agent==='build') saved=captureVideos();
         let failed=false;
         await execute(base, input.request, model, frame=>{
             if (frame.kind==='fault') failed=true;
@@ -192,15 +204,18 @@ async function serve(line, emit, signal) {
             if (frame.kind==='session' && frame.session===teamSession) return;
             emit(frame);
         }, {headers, signal});
-        if (present && !failed && !signal.aborted) {
+        signal.throwIfAborted();
+        if (present && !failed) {
             stage='presentation';
             await present();
         }
     } catch (err) {
         if (err.message === 'abort failed') await stop();
-        const code = signal.aborted ? 'cancelled' : stage;
-        emit({kind:'fault', code});
+        const code=signal.reason==='turn-deadline' ? 'turn-deadline' : signal.aborted ? 'cancelled' : stage;
+        const files=code==='turn-deadline' && saved ? saved() : undefined;
+        emit({kind:'fault',code,savedVideos:files});
     } finally {
+        clearTimeout(timer);
         pictures?.reset();
         busy = false;
     }
@@ -212,6 +227,7 @@ process.umask(0o077);
 if (process.env.SURESTINFO_PORT) {
     for (const file of ['opencode-media.sock','surestinfo-opencode.sock']) rmSync(tmpdir()+'/'+file,{force:true});
 }
+const inspect = platform ? await inspection() : null;
 const bridge = writes ? await endpoint() : null;
 const pictures = writes && process.env.SURESTINFO_IMAGES==='1' ? await images() : null;
 const shutdown = platform ? media() : null;
@@ -224,10 +240,11 @@ const listener = createServer(socket=>{
     const lines = createInterface({input:socket});
     lines.on('error',()=>socket.destroy());
     lines.once('line', line=>{
-        const timer = setTimeout(()=>controller.abort(), 20*60*1000);
-        lines.on('line', next=>{ if (next === 'cancel') controller.abort(); });
-        serve(line, emit, controller.signal).finally(()=>{
-            clearTimeout(timer);
+        lines.on('line', next=>{
+            if (next==='cancel') controller.abort('cancelled');
+            if (next==='deadline') controller.abort('turn-deadline');
+        });
+        serve(line,emit,controller).finally(()=>{
             socket.end('{"kind":"done"}\n');
         });
     });

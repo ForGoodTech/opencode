@@ -37,7 +37,7 @@ function read(fd,length,offset) {
     return data;
 }
 
-export function files(req) {
+export function files(req, binary=false) {
     const {op,transfer,size,offset=0} = req;
     const image = op==='image';
     const opened = [];
@@ -120,7 +120,7 @@ export function files(req) {
             check(Number(stat.size)===size && (offset===0 ? !transfer : transfer===key),'changed');
             const data = read(fd,Math.min(block,size-offset),offset);
             check(identity(fs.fstatSync(fd,{bigint:true}))===key,'changed');
-            return {transfer:key,digest:hash(data),data:data.toString('base64')};
+            return {transfer:key,digest:hash(data),data:binary ? data : data.toString('base64')};
         }
         check(typeof transfer==='string' && token.test(transfer));
         check(size<=(image ? limit : 1024**3),'size');
@@ -197,12 +197,16 @@ export function images(ids=[]) {
     });
 }
 
+export function fileError(error) {
+    return {error:({EEXIST:'exists',ENOENT:'missing',ENOTEMPTY:'nonempty',ENOSPC:'space'})[error.code] ||
+        (['changed','exists','size','space','stale'].includes(error.message) ? error.message : 'invalid')};
+}
+
 if (import.meta.main) {
     try {
         const input = JSON.parse(fs.readFileSync(0,'utf8'));
         process.stdout.write(JSON.stringify(files(input)));
     } catch(err) {
-        const code = ({EEXIST:'exists',ENOENT:'missing',ENOTEMPTY:'nonempty',ENOSPC:'space'})[err.code];
-        process.stdout.write(JSON.stringify({error:code || (['changed','exists','size','space'].includes(err.message) ? err.message : 'invalid')}));
+        process.stdout.write(JSON.stringify(fileError(err)));
     }
 }

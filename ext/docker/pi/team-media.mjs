@@ -8,6 +8,7 @@ import {join} from 'node:path';
 import {Refusal,requireValue} from './team-store.mjs';
 
 const exec=promisify(execFile);
+export const videoTimeout=120000;
 const origins=new Set(['https://earthquake.usgs.gov','https://www.seismicportal.eu']);
 export async function source(value,signal) {
     const url=new URL(value);
@@ -37,7 +38,7 @@ export async function video(title,narration,signal) {
         await writeFile(join(cwd,'speech.txt'),narration);
         await writeFile(join(cwd,'title.txt'),title.match(/.{1,30}(?:\s|$)|.{1,30}/gu)?.join('\n')||title);
         await writeFile(join(cwd,'caption.txt'),narration.match(/.{1,62}(?:\s|$)|.{1,62}/gu)?.slice(0,6).join('\n')||'');
-        const options={cwd,signal,timeout:120000,maxBuffer:256*1024};
+        const options={cwd,signal:AbortSignal.any([signal,AbortSignal.timeout(videoTimeout)]),maxBuffer:256*1024};
         await exec('kokoro',['voice.wav','--input','speech.txt'],options);
         const font='/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf';
         const overlay=(file,size,y,color)=>'drawtext=fontfile='+font+':textfile='+file+':expansion=none:fontsize='+size+':x=50:y='+y+':fontcolor='+color;
