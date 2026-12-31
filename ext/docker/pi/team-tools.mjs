@@ -4,6 +4,7 @@ import {createServer} from 'node:http';
 import {once} from 'node:events';
 import {randomUUID} from 'node:crypto';
 import {Refusal,requireValue} from './team-store.mjs';
+import {videoTimeout} from './team-media.mjs';
 
 function tool(name,description,...fields) {
     const required=['run',...fields];
@@ -60,7 +61,7 @@ export async function endpoint() {
     return {
         configure(options) {
             options.mcp={...options.mcp,si_team:{type:'remote',url:'http://127.0.0.1:'+server.address().port+'/',
-                headers:{Authorization:token},oauth:false}};
+                headers:{Authorization:token},timeout:videoTimeout+5000,oauth:false}};
             options.permission['si_team_*']='deny';
             options.agent={...options.agent,'surestinfo-member':{mode:'subagent',hidden:true,
                 permission:{'*':'deny',si_team_read:'allow',si_team_write:'allow',si_team_source:'allow',si_team_video:'allow'}},
