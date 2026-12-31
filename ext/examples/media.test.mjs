@@ -4,13 +4,13 @@ import {once} from 'node:events';
 import {createConnection} from 'node:net';
 import {createInterface} from 'node:readline';
 import {writeFileSync,mkdtempSync,rmSync,mkdirSync} from 'node:fs';
-import {execFileSync} from 'node:child_process';
+import {execFileSync,spawnSync} from 'node:child_process';
 import {setTimeout as delay} from 'node:timers/promises';
 
 const tmp = mkdtempSync('/tmp/si-media-');
 const cwd = process.cwd();
 Object.assign(process.env,{TMPDIR:tmp,HOME:tmp,XDG_RUNTIME_DIR:tmp+'/run',DISPLAY:':'+(2000+process.pid%5000),
-    PULSE_SERVER:'unix:'+tmp+'/run/pulse/native',PULSE_SINK:'surest'});
+    XAUTHORITY:tmp+'/Xauthority',PULSE_SERVER:'unix:'+tmp+'/run/pulse/native',PULSE_SINK:'surest'});
 process.chdir(tmp);
 const {media,endpoint} = await import('../docker/pi/media.mjs');
 const stop = media(100);
@@ -53,6 +53,10 @@ try {
     await until(()=>state.video==='desktop');
     const start=packets.video;
     await until(()=>packets.video>start+12);
+    const denied=spawnSync('ffmpeg',['-v','error','-f','x11grab','-video_size','960x540',
+        '-i',process.env.DISPLAY,'-frames:v','1','-f','null','-'],
+        {env:{...process.env,XAUTHORITY:tmp+'/missing'},encoding:'utf8',timeout:5000});
+    assert.match(denied.stderr,/Cannot open display/);
     mkdirSync('uploads');
     const path='uploads/fixture.mp4';
     execFileSync('ffmpeg',['-v','error','-f','lavfi','-i','color=c=red:s=320x180','-f','lavfi','-i','anullsrc',
