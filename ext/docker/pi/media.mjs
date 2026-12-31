@@ -57,8 +57,13 @@ async function verify(track,input) {
 async function terminate(child) {
     if (!child?.pid || child.exitCode!==null || child.signalCode!==null) return;
     const done = once(child,'close');
-    child.kill();
-    const timer = setTimeout(()=>child.kill('SIGKILL'),1500);
+    const kill = signal => {
+        if (!child.camera) return child.kill(signal);
+        try {process.kill(-child.pid,signal);}
+        catch (error) {if (error.code!=='ESRCH') throw error;}
+    };
+    kill('SIGTERM');
+    const timer = setTimeout(()=>kill('SIGKILL'),1500);
     try {await done;} finally {clearTimeout(timer);}
 }
 
@@ -73,7 +78,8 @@ export function media(grace=15000) {
     const observers = new Set();
     const streams = new Map();
     const children = [];
-    const defaults = {video:'idle',audio:'monitor'};
+    const camera = process.env.OPENCODE_CAMERA_DEVICE;
+    const defaults = {video:camera?'camera':'idle',audio:'monitor'};
     let closed = false;
     let queue = Promise.resolve();
     const send = (client,data)=>client.write(JSON.stringify(data)+'\n');
@@ -114,7 +120,8 @@ export function media(grace=15000) {
         const both=track==='both' && mode==='loop';
         const tracks=both ? ['video','audio'] : [track];
         if (closed || !tracks.every(key=>streams.has(key))) throw Error();
-        const input=source(track,mode,path);
+        const live=mode==='camera' && track==='video' && camera;
+        const input=live ? [] : source(track,mode,path);
         let child;
         try {
             if (mode==='loop') await Promise.all(tracks.map(key=>verify(key,input)));
@@ -136,7 +143,9 @@ export function media(grace=15000) {
             } else await release(tracks);
             if (closed) return;
             const stdio=mode==='loop' ? ['ignore','ignore','ignore',input.fd] : 'ignore';
-            child=spawn('ffmpeg',[...base,...args],{stdio});
+            child=live ? spawn('surestinfo-camera-stream',[camera,destination('video'),join(tmpdir(),'camera','latest.jpg')],
+                {stdio:['ignore','ignore','inherit'],detached:true}) : spawn('ffmpeg',[...base,...args],{stdio});
+            child.camera=!!live;
         } finally {
             if (mode==='loop') closeSync(input.fd);
         }

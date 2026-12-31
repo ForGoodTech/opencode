@@ -1,6 +1,6 @@
 FROM node:24-bookworm-slim
 ARG OPENCODE_VERSION=1.2.27
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates git ripgrep ffmpeg fonts-dejavu-core pulseaudio pulseaudio-utils xvfb python3 postgresql-client chromium \
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates git jq ripgrep ffmpeg fonts-dejavu-core pulseaudio pulseaudio-utils xvfb python3 postgresql-client chromium \
     && rm -rf /var/lib/apt/lists/* \
     && npm install --global playwright@1.66.1 @playwright/mcp@0.0.88 "opencode-ai@${OPENCODE_VERSION}" \
     && mkdir -p /opt/google/chrome && ln -s /usr/bin/chromium /opt/google/chrome/chrome \

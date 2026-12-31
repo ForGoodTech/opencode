@@ -3,15 +3,28 @@ import {createSocket} from 'node:dgram';
 import {once} from 'node:events';
 import {createConnection} from 'node:net';
 import {createInterface} from 'node:readline';
-import {writeFileSync,mkdtempSync,rmSync,mkdirSync} from 'node:fs';
+import {writeFileSync,mkdtempSync,rmSync,mkdirSync,existsSync,copyFileSync,chmodSync} from 'node:fs';
 import {execFileSync,spawnSync} from 'node:child_process';
 import {setTimeout as delay} from 'node:timers/promises';
 
 const tmp = mkdtempSync('/tmp/si-media-');
 const cwd = process.cwd();
+const camera = process.argv.includes('--camera');
 Object.assign(process.env,{TMPDIR:tmp,HOME:tmp,XDG_RUNTIME_DIR:tmp+'/run',DISPLAY:':'+(2000+process.pid%5000),
     XAUTHORITY:tmp+'/Xauthority',PULSE_SERVER:'unix:'+tmp+'/run/pulse/native',PULSE_SINK:'surest'});
 process.chdir(tmp);
+if (camera) {
+    process.env.OPENCODE_CAMERA_DEVICE='rpicam';
+    process.env.PATH=tmp+':'+process.env.PATH;
+    writeFileSync(tmp+'/rpicam-vid',`#!/bin/sh
+exec ffmpeg -nostdin -v error -re -f lavfi -i 'color=blue:s=320x180:r=15' -threads 2 -c:v libx264 -f h264 -
+`,{mode:0o700});
+    const source=new URL('../docker/pi-camera/camera-stream.sh',import.meta.url);
+    if (existsSync(source)) {
+        copyFileSync(source,tmp+'/surestinfo-camera-stream');
+        chmodSync(tmp+'/surestinfo-camera-stream',0o700);
+    }
+}
 const {media,endpoint} = await import('../docker/pi/media.mjs');
 const stop = media(100);
 let client = createConnection(endpoint);
@@ -49,6 +62,10 @@ async function until(ok) {
 try {
     send({action:'subscribe'});
     await until(()=>packets.video>4 && packets.audio>4);
+    if (camera) {
+        assert.equal(state.video,'camera');
+        await until(()=>existsSync(tmp+'/camera/latest.jpg'));
+    }
     send({action:'media',track:'video',mode:'desktop'});
     await until(()=>state.video==='desktop');
     const start=packets.video;
@@ -94,6 +111,10 @@ try {
     const split={...packets};
     await until(()=>packets.audio>split.audio+20 && packets.video>split.video+20);
     for (const set of Object.values(sources)) assert.equal(set.size,1);
+    if (camera) {
+        send({action:'media',track:'video',mode:'camera'});
+        await until(()=>state.video==='camera');
+    }
     const park=createConnection(endpoint);
     park.write('{"action":"park"}\n');
     const [reply]=await once(park,'data');
