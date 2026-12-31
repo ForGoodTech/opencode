@@ -2,8 +2,9 @@
 // socket. FFmpeg sends RTP directly to the gateway's registered listeners.
 import {createServer,isIPv4} from 'node:net';
 import {spawn} from 'node:child_process';
+import {randomBytes} from 'node:crypto';
 import {once} from 'node:events';
-import {readFileSync,mkdirSync,realpathSync,fstatSync,openSync,closeSync,constants} from 'node:fs';
+import {readFileSync,writeFileSync,mkdirSync,realpathSync,fstatSync,openSync,closeSync,constants} from 'node:fs';
 import {join,resolve} from 'node:path';
 import {tmpdir} from 'node:os';
 import {createInterface} from 'node:readline';
@@ -170,8 +171,18 @@ export function media(grace=15000) {
             return;
         }
         mkdirSync(process.env.XDG_RUNTIME_DIR,{mode:0o700,recursive:true});
+        const display = [process.env.DISPLAY,'-screen','0','960x540x24','-nolisten','tcp'];
+        const auth = process.env.XAUTHORITY;
+        if (auth) {
+            // Xauthority stores the family, then four length-prefixed fields.
+            // The private cookie keeps other project UIDs off this display.
+            const fields = [Buffer.alloc(0),Buffer.alloc(0),Buffer.from('MIT-MAGIC-COOKIE-1'),randomBytes(16)];
+            const record = Buffer.concat([Buffer.from([255,255]),...fields.flatMap(field=>[Buffer.from([0,field.length]),field])]);
+            writeFileSync(auth,record,{mode:0o600});
+            display.push('-auth',auth);
+        }
         for (const [bin,args] of [
-            ['Xvfb',[process.env.DISPLAY,'-screen','0','960x540x24','-nolisten','tcp']],
+            ['Xvfb',display],
             ['pulseaudio',['--daemonize=no','--exit-idle-time=-1','--disallow-exit','--load=module-null-sink sink_name=surest rate=48000 channels=2']]
         ]) {
             const child=spawn(bin,args,{stdio:'ignore',env:{...process.env,PULSE_SERVER:''}});
