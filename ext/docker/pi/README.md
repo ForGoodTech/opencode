@@ -107,7 +107,7 @@ project editing and shell commands when no operator Build, edit or shell
 policy overrides the defaults. The shell hook clears configuration and
 server passwords from the command environment. The container is the trust
 boundary. Never expose this mode to untrusted users or share production keys.
-Plan and Team have no additional grants. The image provides Python, Pillow,
+Plan and Team formation have no additional grants. Saved members use separate Team tools as described below. The image provides Python, Pillow,
 NumPy, Playwright, FFmpeg and local CPU Kokoro. The pinned dependencies and
 model digests match the workspace video studio. Build downloads them once.
 Pipe speech text to `kokoro narration.wav` or use `--input script.txt`.
@@ -171,13 +171,44 @@ directory prevents adoption or deletion. Save regenerates only the managed
 part of member instructions and leaves the project AGENTS.md alone.
 Removing members and saving deletes their obsolete workspaces.
 
-Formation proposes drafts. Tests and runs use temporary native report
-sessions with tool permissions denied. The coordinator supplies the
-specification and summaries of prior results, writes Markdown deliverables
-and serializes runs. It keeps credentials in memory only. Saving a roster
-clears registrations. A service restart interrupts pending work and pauses
-registered intervals until explicitly resumed. Disconnecting the browser
-leaves scheduled work running. Stop the runtime when retiring credentials.
+Formation proposes drafts without tools, schedules or publishing rights.
+The reply to `load` includes `publishing` for the shared Team editor.
+The coordinator serializes member tests, manual batches and scheduled jobs.
+It opens a temporary native session with a deny-by-default tool policy and
+deletes the session afterward. A private MCP endpoint accepts calls only
+during the assigned run. Team jobs never inherit the Build shell, arbitrary
+file edits, image-generation tool or saved-connection helpers.
+
+With automatic app writes enabled and no conflicting operator policy,
+`si_team_read` reads named text uploads and verified previous outputs,
+and `si_team_write` stages up to 12 UTF-8 deliverables of 128 KiB each.
+Without these grants members return Markdown only. Roster order defines the
+manual batch. Add a line such as `Requires: research, analysis` to a member's
+sub-specification to require completed outputs from earlier enabled folders
+in the current roster. Missing or altered files block execution before inference.
+A blocked or unchanged response discards staged changes. Successful outputs,
+reports and receipts live in each member's `results/runs/<run-id>/` folder.
+Refresh Results records the latest combined Markdown and versioned copies in
+`team/results/`. Member and report contents stay out of gateway logs.
+
+Only the single saved publisher receives `si_team_publish`. Each call stages
+one file relative to the project root's `app-surface/`. The coordinator checks
+the candidate with the same snapshot reader as the WebRTC mirror and rejects
+a changed live revision. Data-only replaces the manifest's state file with a
+complete JSON baseline. Evolve-app can create a new shell or update it with
+an atomic directory exchange on Linux. Existing inputs and app state should
+be preserved by the authored app. Never publish from a nested member folder.
+The runtime reports committed file sizes. Delivery still requires viewer ACKs.
+
+Run Team Now uses a durable batch ID. Save never registers a schedule.
+Apply Schedules & Start requires an interval for every enabled member.
+Unchanged registrations keep their due times. A saved interval or broader
+permission stays pending until applied. Disabling an agent or revoking its
+publication rights suspends its old registration. Removing a workspace retires
+it. A worker restart marks unfinished work interrupted and leaves recurrence
+paused until explicit resume. Browser disconnects and project switches leave
+the worker running. Credentials stay in memory. Stop the runtime when retiring
+credentials.
 
 ### Project Files and prompt images
 

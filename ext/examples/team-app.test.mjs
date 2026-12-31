@@ -1,0 +1,101 @@
+import assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {team} from '../docker/pi/team.mjs';
+import {snapshot,mirror} from '../docker/pi/surface.mjs';
+
+const root=fs.mkdtempSync(join(tmpdir(),'si-app-'));
+const read=file=>fs.readFileSync(join(root,'app-surface',file),'utf8');
+const frames=[];
+const refresh=mirror(root,'demo',frame=>frames.push(frame));
+let task;
+let version='empty';
+let calls=0;
+const worker=team(root,async (_,prompt,signal,run)=>{
+    calls++;
+    return task(run.call,prompt,signal);
+},()=>true);
+const send=(action,fields={},tools=true)=>worker.handle({action,project:'demo',version,...fields},{tools});
+const member=(id,mutation='data-only',publisher=true)=>({id,name:id,workspaceName:id,state:'enabled',execution:{mutation,publisher}});
+const roster=(...teamMembers)=>({text:JSON.stringify({masterSpecification:'Make a counter',teamMembers})});
+const save=async mutation=>{
+    version=(await send('save',roster(member('writer','evolve-app',false),member('editor',mutation)))).version;
+};
+const run=async (id='editor',tools=true)=>(await send('test',{text:id},tools)).data;
+const publish=(call,path,content)=>call('publish',{path,content});
+try {
+    await assert.rejects(send('save',roster(member('a'),member('b'))),/only one/);
+    await assert.rejects(send('save',roster(member('a')),false),/does not allow/);
+    assert.equal((await send('load',{},false)).publishing,false);
+    await save('data-only');
+    assert.equal((await run()).status,'blocked');
+    assert.equal(calls,0);
+    await save('evolve-app');
+    assert.equal((await run('editor',false)).status,'blocked');
+    assert.equal(calls,0);
+    task=call=>{
+        assert.throws(()=>publish(call,'index.html','unsafe'));
+        return 'BLOCKED: cannot publish';
+    };
+    assert.equal((await run('writer')).status,'blocked');
+    assert.equal(snapshot(root,'demo'),undefined);
+    task=call=>{
+        publish(call,'index.html','<main>Counter</main>');
+        publish(call,'app.js','window.onSurestInfoAppState=render;');
+        publish(call,'data.json','{"value":0}');
+        publish(call,'manifest.json','{"mediaMode":"hidden"}');
+        assert.equal(snapshot(root,'demo'),undefined);
+        return 'Ready';
+    };
+    const first=await run();
+    assert.equal(first.status,'completed',first.summary);
+    assert.ok(first.outputs.includes('app-surface/index.html'));
+    refresh();
+    assert.deepEqual(frames.map(f=>f.type),['app.surface.bundle','app.surface.state']);
+    const shell=frames[0].revision;
+    await save('data-only');
+    task=call=>publish(call,'index.html','bad');
+    assert.equal((await run()).status,'failed');
+    task=call=>publish(call,'data.json','{');
+    assert.equal((await run()).status,'failed');
+    task=call=>{
+        assert.equal(call('read',{path:'app-surface/data.json'}),'{"value":0}');
+        publish(call,'data.json','{"value":1}');
+        return 'BLOCKED: waiting for an input';
+    };
+    assert.equal((await run()).status,'blocked');
+    assert.equal(read('data.json'),'{"value":0}');
+    task=call=>publish(call,'data.json','{"value":2}');
+    assert.equal((await run()).status,'completed');
+    refresh();
+    assert.equal(frames.length,3);
+    assert.equal(frames[2].shellRevision,shell);
+    assert.equal(frames[2].data,'{"value":2}');
+    await save('evolve-app');
+    task=call=>publish(call,'../AGENTS.md','bad');
+    assert.equal((await run()).status,'failed');
+    task=call=>publish(call,'manifest.json','{"entry":"missing"}');
+    assert.equal((await run()).status,'failed');
+    task=call=>{
+        publish(call,'index.html','stale');
+        fs.writeFileSync(join(root,'app-surface/data.json'),'{"value":3}');
+        return 'Ready';
+    };
+    assert.equal((await run()).status,'failed');
+    assert.equal(read('index.html'),'<main>Counter</main>');
+    task=call=>publish(call,'index.html','<main>Improved counter</main>');
+    const evolved=await run();
+    assert.equal(evolved.status,'completed',evolved.summary);
+    refresh();
+    assert.notEqual(frames[3].revision,shell);
+    assert.equal(frames[4].data,'{"value":3}');
+    assert.equal(read('app.js'),'window.onSurestInfoAppState=render;');
+    task=call=>publish(call,'index.html','new');
+    fs.symlinkSync(join(root,'team'),join(root,'app-surface/link'));
+    assert.equal((await run()).status,'failed');
+    assert.equal(read('index.html'),'<main>Improved counter</main>');
+    await send('delete');
+    assert.equal(read('data.json'),'{"value":3}');
+    console.log('Team single publisher, atomic evolution and state-only replay passed');
+} finally {fs.rmSync(root,{recursive:true,force:true});}

@@ -12,6 +12,7 @@ import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 import { execute } from './api.mjs';
 import {Refusal} from './team-store.mjs';
+import {endpoint} from './team-tools.mjs';
 import {team} from './team.mjs';
 import {images} from './image.mjs';
 import {media} from './media.mjs';
@@ -76,18 +77,23 @@ async function ready(options, signal) {
     throw Error('startup');
 }
 
-// Native Team sessions use the selected model and a deny-all tool policy.
-// Only the coordinator writes reports. Never expose raw server failures.
-async function ask({model,options},text,signal) {
+// Formation remains tool-free. Member tools are active for exactly one
+// assignment and cannot inherit the ordinary Build agent's permissions.
+async function ask({model,options,tools},text,signal,task) {
+    const member=tools && task;
+    const agent=!member ? 'surestinfo-team' : task.publisher ? 'surestinfo-publisher' : 'surestinfo-member';
+    const permissions=member ? ['si_team_read','si_team_write','si_team_source','si_team_video'] : [];
+    if (member && task.publisher) permissions.push('si_team_publish');
     await ready(options,signal);
     let answer = '';
     let fault;
     try {
-        await execute(base,{type:'oc.prompt',agent:'surestinfo-team',text},model,event=>{
+        if (member) bridge.open(task);
+        await execute(base,{type:'oc.prompt',agent,text},model,event=>{
             if (event.kind==='created') teamSession=event.session;
             if (event.kind==='text') answer+=event.text;
             if (event.kind==='fault') fault=event.code;
-        },{headers,signal,team:true});
+        },{headers,signal,team:true,permissions});
         if (fault) throw new Refusal(['balance','402'].includes(fault)
             ? 'Provider balance is empty (HTTP 402). Check billing before retrying.'
             : 'OpenCode could not complete this task. Check the selected model and provider.');
@@ -96,6 +102,7 @@ async function ask({model,options},text,signal) {
         if (error.message==='abort failed') await stop();
         throw error;
     } finally {
+        if (member) bridge.close();
         if (teamSession) await fetch(base+'/session/'+encodeURIComponent(teamSession),{
             method:'DELETE',headers,signal:AbortSignal.timeout(3000)
         }).then(res=>res.body?.cancel()).catch(()=>{});
@@ -114,17 +121,28 @@ async function command(request,config,signal,emit) {
         reply = {error:error instanceof Refusal ? error.message :
             'Team action failed. Refresh status and check the project storage before retrying.'};
     }
-    const chars = Array.from(JSON.stringify(reply));
+    // Integrity evidence stays in the project. The browser displays paths and outcomes.
+    const chars = Array.from(JSON.stringify(reply,(key,value)=>key==='hashes' ? undefined : value));
     for (let i=0; i<chars.length; i+=1600) emit({kind:'team',text:chars.slice(i,i+1600).join('')});
 }
 
 async function serve(line, emit, signal) {
+    let input;
+    try {
+        input=JSON.parse(line);
+        if (input.local===true && input.request.type==='oc.list') {
+            const {model,models}=prepare(input);
+            emit({kind:'runtime',state:'running',workspace:true,files:true,team:true,rewind:true,platform,events:platform,connections,writes});
+            emit({kind:'models',models});
+            return emit({kind:'model',model});
+        }
+    } catch {return emit({kind:'fault',code:'settings'});}
     if (busy) return emit({kind:'fault', code:'busy'});
     busy = true;
     let stage = 'settings';
     try {
-        const input = JSON.parse(line);
         const {model, models, options} = prepare(input);
+        let tools=false;
         if (platform) {
             options.instructions = [...(options.instructions||[]),fileURLToPath(new URL('./runtime.md',import.meta.url))];
             if (writes && options.permission.edit===undefined && !options.agent?.build?.permission) {
@@ -141,6 +159,10 @@ async function serve(line, emit, signal) {
                         [presentationFile]:'allow',[process.cwd().slice(1)+'/'+presentationFile]:'allow'}
                 }}};
                 pictures?.configure(options,input.request,signal);
+                if (!input.config.permission && !options.tools && !options.agent.build.tools && !options.mcp?.si_team) {
+                    bridge.configure(options);
+                    tools=true;
+                }
             }
         }
         // Session rules reject execution. The native agent rules additionally
@@ -149,21 +171,17 @@ async function serve(line, emit, signal) {
             mode:'subagent',hidden:true,permission:{'*':'deny'}
         }};
         if (input.request.type==='oc.team') {
-            await command(input.request,{model,options},signal,emit);
+            await command(input.request,{model,options,tools},signal,emit);
             return;
         }
-        // A managed browser reads session metadata through the dedicated
-        // read-only channel. Only validate and return the operator settings.
-        const local = input.local===true && input.request.type==='oc.list';
-        if (!local && coordinator.running && (input.request.type!=='oc.list' || current!==JSON.stringify(options))) {
+        if (coordinator.running && (input.request.type!=='oc.list' || current!==JSON.stringify(options))) {
             return emit({kind:'fault',code:'busy'});
         }
         stage = 'startup';
-        const reused = !local && await ready(options, signal);
+        const reused = await ready(options, signal);
         signal.throwIfAborted();
         emit({kind:'runtime', state:'running', reused, workspace:true, files:true, team:true, rewind:true, platform, events:platform, connections, writes});
         if (input.request.type === 'oc.list') emit({kind:'models', models});
-        if (local) return emit({kind:'model',model});
         stage = 'request';
         const present=platform && writes && input.request.type==='oc.prompt' && input.request.agent==='build'
             ? capturePresentation() : null;
@@ -194,6 +212,7 @@ process.umask(0o077);
 if (process.env.SURESTINFO_PORT) {
     for (const file of ['opencode-media.sock','surestinfo-opencode.sock']) rmSync(tmpdir()+'/'+file,{force:true});
 }
+const bridge = writes ? await endpoint() : null;
 const pictures = writes && process.env.SURESTINFO_IMAGES==='1' ? await images() : null;
 const shutdown = platform ? media() : null;
 const listener = createServer(socket=>{
