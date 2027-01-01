@@ -1,4 +1,9 @@
 The active SurestInfo project is the working directory.
+When CAMERA_LATEST_FRAME_PATH is set, use that JPEG to inspect the current camera view.
+Use surestinfo-present video camera to resume live capture after a requested presentation.
+In Pi Web, the webdev command uses the active project's sites.json and private database.
+Use the project's existing workflow for development, packaging and release verification.
+Deploy to an external host only on explicit authorization.
 In Plan, use si_inspect_directory when available for a detailed visible directory listing
 with mode, size and timestamps. Use read and glob for ordinary file inspection.
 For video quality checks, use local FFmpeg and FFprobe. If a model needs to see

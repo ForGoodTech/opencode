@@ -1,6 +1,8 @@
 # Camera tooling image
 
-Build the pi image first, then run build_image.sh here to add FFmpeg and V4L2
-utilities. Override BASE_IMAGE to use another local base tag. This image
-inherits the same text protocol. It does not grant device access, start a
-camera or stream media. Those features require separate gateway integration.
+Build the Pi image first, then run `build_image.sh` here to add the camera
+streamer, OpenCV, V4L2 utilities, and Raspberry Pi camera tools on ARM64.
+Override `BASE_IMAGE` to use another local base tag. The SurestInfo gateway
+supplies authorized camera devices and uses the normal OpenCode viewer to
+start or stop the live H.264 capture. The active project can read an atomic
+JPEG at the path in `CAMERA_LATEST_FRAME_PATH`.

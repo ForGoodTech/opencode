@@ -1,7 +1,8 @@
 import {fileURLToPath} from 'node:url';
 import { tmpdir } from 'node:os';
 import {idle} from './idle.mjs';
-import {rmSync} from 'node:fs';
+import {rmSync,writeFileSync} from 'node:fs';
+import {join} from 'node:path';
 // One authenticated native server per project home. Docker exec is the
 // only ingress. No ports or configuration files are exposed to the host.
 import { spawn } from 'node:child_process';
@@ -28,6 +29,9 @@ const writes = platform && process.env.SURESTINFO_APP_WRITES==='1';
 const project = writes && process.env.SURESTINFO_PROJECT_BUILD==='1';
 const port = process.env.SURESTINFO_PORT || '4096';
 const base = 'http://127.0.0.1:'+port;
+const frame = join(tmpdir(),'camera','latest.jpg');
+const camera = platform && process.env.CAMERA_LATEST_FRAME_PATH===frame ? join(tmpdir(),'camera-instructions.md') : '';
+if (camera) writeFileSync(camera,`For live camera analysis, use the read tool on ${frame} when a frame is available.\n`,{mode:0o600});
 let headers;
 let server;
 let current;
@@ -157,6 +161,7 @@ async function serve(line, emit, controller) {
             // Honor explicit operator permission and tool policy.
             if (!input.config.permission && !options.tools) inspect?.(options);
             options.instructions = [...(options.instructions||[]),fileURLToPath(new URL('./runtime.md',import.meta.url))];
+            if (camera) options.instructions.push(camera);
             if (writes && options.permission.edit===undefined && !options.agent?.build?.permission) {
                 const full = project && options.permission.bash===undefined &&
                     input.config.permission?.['*']===undefined && !options.tools && !options.agent?.build?.tools;
