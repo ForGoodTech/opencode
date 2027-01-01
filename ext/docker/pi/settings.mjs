@@ -40,6 +40,15 @@ export function configureMcp(options, config, git) {
         // Playwright's Node-code tool would bypass OpenCode's shell policy.
         grants['playwright_browser_run_code*'] = 'deny';
     }
+    if (!Object.hasOwn(mcp,'chrome_devtools')) {
+        mcp.chrome_devtools = {type:'local',command:['chrome-devtools-mcp','--headless','--isolated',
+            '--executablePath=/usr/bin/chromium','--chromeArg=--no-sandbox','--no-usage-statistics','--no-performance-crux'],timeout:30000};
+        grants['chrome_devtools_*'] = 'allow';
+    }
+    if (!Object.hasOwn(mcp,'openai_docs')) {
+        mcp.openai_docs = {type:'remote',url:'https://developers.openai.com/mcp',oauth:false,timeout:6000};
+        grants['openai_docs_*'] = 'allow';
+    }
     if (git && !Object.hasOwn(mcp,'github')) {
         mcp.github = git;
         grants['github_*'] = 'allow';
