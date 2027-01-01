@@ -11,7 +11,7 @@ export function prepare({request, config}) {
     options.permission = {'*':'deny', read:'allow', glob:'allow', grep:'allow', list:'allow',
         ...options.permission, question:'deny', external_directory:'deny'};
     const camera = join(tmpdir(),'camera');
-    if (process.env.CAMERA_LATEST_FRAME_PATH===join(camera,'latest.jpg') && config.permission?.external_directory===undefined) {
+    if (process.env.CAMERA_LATEST_FRAME_PATH?.startsWith(camera+'/') && config.permission?.external_directory===undefined) {
         options.permission.external_directory={'*':'deny',[join(camera,'*')]:'allow'};
     }
     options.share = 'disabled';

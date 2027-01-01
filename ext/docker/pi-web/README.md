@@ -1,6 +1,7 @@
-# Web tooling image
+# Pi Web image
 
-Build the pi image first, then run build_image.sh here to add PHP, Composer,
-compiler tools and a MySQL client. Override BASE_IMAGE to use another local
-base tag. This image inherits the same text protocol. It does not start a web
-server, connect to a database or grant additional tool permissions.
+Build the OpenCode Pi base image, then run `build_image.sh` to add the shared
+PHP, Nginx, Composer, MySQL client and `webdev` layer. The builder uses the same
+Codex recipe as the SurestInfo OpenCode release. It expects the sibling Codex
+checkout from the workspace or an explicit `CODEX_DOCKER_CONTEXT`. Override
+`BASE_IMAGE` to select a local OpenCode base tag.
