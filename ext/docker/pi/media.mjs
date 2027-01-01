@@ -26,7 +26,11 @@ function source(track,mode,path) {
     if (track==='video') {
         if (mode==='idle') return ['-re','-f','lavfi','-i',idle];
         if (mode==='desktop') return ['-f','x11grab','-framerate','15','-video_size','960x540','-i',process.env.DISPLAY];
-    } else if (mode==='monitor') return ['-f','pulse','-i','surest.monitor'];
+    } else {
+        if (mode==='monitor') return ['-f','pulse','-i',process.env.CAMERA_PULSE_MONITOR || 'surest.monitor'];
+        if (mode==='alsa') return ['-f','alsa','-i',process.env.CAMERA_ALSA_DEVICE || 'default'];
+        if (mode==='lavfi') return ['-re','-f','lavfi','-i',process.env.CAMERA_AUDIO_SRC || 'anullsrc=channel_layout=stereo:sample_rate=48000'];
+    }
     if (mode!=='loop' || typeof path!=='string' || !path.startsWith('uploads/') ||
         path.split('/').some(part=>!part || part.startsWith('.'))) throw Error();
     const file = resolve(path);
@@ -79,7 +83,9 @@ export function media(grace=15000) {
     const streams = new Map();
     const children = [];
     const camera = process.env.OPENCODE_CAMERA_DEVICE;
-    const defaults = {video:camera?'camera':'idle',audio:'monitor'};
+    const capture = camera && (process.env.CAMERA_AUDIO_CAPTURE || (process.env.CAMERA_AUDIO_SRC ? 'lavfi' : 'auto'));
+    const defaults = {video:camera?'camera':'idle',
+        audio:capture==='alsa' || capture==='lavfi' ? capture : 'monitor'};
     let closed = false;
     let queue = Promise.resolve();
     const send = (client,data)=>client.write(JSON.stringify(data)+'\n');
@@ -143,7 +149,7 @@ export function media(grace=15000) {
             } else await release(tracks);
             if (closed) return;
             const stdio=mode==='loop' ? ['ignore','ignore','ignore',input.fd] : 'ignore';
-            child=live ? spawn('surestinfo-camera-stream',[camera,destination('video'),join(tmpdir(),'camera','latest.jpg')],
+            child=live ? spawn('surestinfo-camera-stream',[camera,destination('video'),process.env.CAMERA_LATEST_FRAME_PATH ?? join(tmpdir(),'camera','latest.jpg')],
                 {stdio:['ignore','ignore','inherit'],detached:true}) : spawn('ffmpeg',[...base,...args],{stdio});
             child.camera=!!live;
         } finally {
@@ -159,7 +165,9 @@ export function media(grace=15000) {
             setTimeout(()=>{
                 if (!closed) schedule(async ()=>{
                     for (const key of lost) {
-                        if (streams.get(key).child===child) await select(key,defaults[key]);
+                        if (streams.get(key).child!==child) continue;
+                        const fallback = key==='audio' && capture==='auto' && mode==='monitor' ? 'lavfi' : defaults[key];
+                        await select(key,fallback);
                     }
                     status();
                 });
