@@ -2,7 +2,7 @@
 // transcript. Never send tool arguments, results or private reasoning.
 const tools = new Map([
     ['read','File read'], ['write','File write'], ['edit','File edit'],
-    ['apply_patch','Patch'], ['bash','Command'], ['glob','File search'],
+    ['patch','Patch'], ['shell','Command'], ['glob','File search'],
     ['grep','Text search'], ['webfetch','Web request'], ['websearch','Web search'],
     ['surestinfo_generate_image','Image generation']
 ]);
@@ -11,7 +11,7 @@ function visible(part) {
     return part.type==='text' && !part.synthetic && !part.ignored && part.text?.trim();
 }
 
-function entry(part) {
+export function entry(part) {
     if (visible(part)) return part.text;
     if (part.type!=='tool') return;
     const name=tools.get(part.tool) || 'Tool';
@@ -33,8 +33,7 @@ export function reply(previous, result, text) {
     text('text',result.parts.slice(split).filter(visible).map(p=>p.text).join('\n'));
 }
 
-export function history(rows, emit, text) {
-    const tailId=rows.at(-1)?.info.id;
+export function history(rows, emit, text, tailId=rows.at(-1)?.info.id) {
     const turns=new Map();
     for (const row of rows) {
         if (row.info.role==='user') turns.set(row.info.id,{prompt:row,answers:[]});
@@ -56,43 +55,40 @@ export function history(rows, emit, text) {
     }
 }
 
-// The native event endpoint covers the whole server. Follow only the user
-// message created after this subscription and its assistant children.
+// The native event stream covers the entire server. Forward only counts
+// for this session and never the content of a delta or a tool call.
 export function observe(session,emit) {
-    let user,sequence=0,sent=0,last=0;
-    const messages=new Map();
-    function flush() {
-        if (sent===sequence) return;
-        emit({kind:'activity',sequence});
-        last=Date.now();
-        sent=sequence;
-    }
-    function update({type,properties:p}) {
-        if (type==='message.updated' && p.info.sessionID===session) {
-            const info=p.info;
-            if (info.role==='user') user ??= info.id;
-            if (user && info.role==='assistant' && info.parentID===user && !messages.has(info.id)) {
-                messages.set(info.id,new Map());
-            }
-            return;
-        }
-        if (type!=='message.part.updated' && type!=='message.part.delta') return;
-        const part=p.part || p;
-        const parts=messages.get(part.messageID);
-        if (!parts || part.sessionID!==session) return;
-        if (p.part) {
-            if (!['text','tool','reasoning','step-start','step-finish'].includes(part.type)) return;
-            if (part.synthetic || part.ignored) return;
-            parts.set(part.id,entry(part));
-        } else if (!parts.has(p.partID)) return;
-        // Count native events before batching for the WebRTC data channel.
+    let sequence=0,last=0;
+    return event=>{
+        if (event.data?.sessionID!==session || !/^session[.](step|text|tool|reasoning)[.]/.test(event.type)) return;
         sequence++;
-        if (Date.now()-last>=100) flush();
+        if (Date.now()-last<100) return;
+        last=Date.now();
+        emit({kind:'activity',sequence});
+    };
+}
+
+// Both the API and the read-only SQLite reader use these v2 boundaries.
+// Idle markers are part of the native tail, but never a visible message.
+export function transcript(messages) {
+    const rows=[];
+    let prompt;
+    for (const item of messages) {
+        if (item.type==='user') {
+            prompt={info:{id:item.id,role:'user'},parts:[{type:'text',text:item.text},
+                ...(item.files||[]).map(()=>({type:'file',mime:'image/*'}))]};
+            rows.push(prompt);
+        } else if (item.type==='assistant' && prompt) {
+            prompt.info.agent=item.agent;
+            rows.push({info:{id:item.id,parentID:prompt.info.id,role:'assistant',time:item.time,
+                tokens:item.tokens,finish:item.finish,error:item.error},
+                parts:item.content.map(part=>part.type==='tool' ? {...part,tool:part.name} : part)});
+        } else if (item.type==='idle') {
+            if (prompt && item.outcome!=='succeeded' && rows.at(-1)?.info.role==='assistant') {
+                rows.at(-1).info.error=item.error || {type:item.outcome};
+            }
+            prompt=undefined;
+        }
     }
-    function previous(info) {
-        flush();
-        if (info.parentID!==user) return [];
-        return Array.from(messages).flatMap(([id,parts])=>id===info.id ? [] : [...parts.values()]);
-    }
-    return {update,previous};
+    return rows;
 }

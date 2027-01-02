@@ -1,3 +1,4 @@
+import {setTimeout as delay} from 'node:timers/promises';
 import { once } from 'node:events';
 import { createServer, request } from 'node:http';
 import { randomUUID } from 'node:crypto';
@@ -62,10 +63,22 @@ function safeLabel(value) {
     return typeof value==='string' && !/[\x00-\x1f\x7f]/.test(value) ? value.slice(0,160) : undefined;
 }
 
-export async function settings(api, {action}, model, emit) {
+// OpenCode v2 returns before its MCP catalog is populated. Bound the
+// initial wait so an unavailable optional integration cannot block a turn.
+export async function catalog(api,signal) {
+    const end=Date.now()+15000;
+    let statuses=await api('/mcp');
+    while (Date.now()<end && (!statuses.length || statuses.some(item=>item.status.status==='pending'))) {
+        await delay(250,undefined,{signal});
+        statuses=await api('/mcp');
+    }
+    return statuses;
+}
+
+export async function settings(api, {action}, model, emit, options, signal) {
     if (action==='mcp') {
-        const statuses = await api('/mcp');
-        for (const [name, info] of Object.entries(statuses)) {
+        const statuses=await catalog(api,signal);
+        for (const {name,status:info} of statuses) {
             if (!/^[a-zA-Z0-9_-]{1,80}$/.test(name) || name.startsWith('si_')) continue;
             emit({kind:'mcp',name,state:states.has(info?.status) ? info.status : 'unchecked'});
         }
@@ -74,14 +87,13 @@ export async function settings(api, {action}, model, emit) {
     const slash = model.indexOf('/');
     const provider = model.slice(0,slash);
     const id = model.slice(slash+1);
-    const [health, registry] = await Promise.all([api('/global/health'),api('/config/providers').catch(()=>null)]);
-    const source = registry?.providers?.find(item=>item.id===provider);
-    const entry = source?.models?.[id];
-    const cost = entry?.cost;
-    const rates = Object.fromEntries(Object.entries({input:cost?.input,output:cost?.output,
-        cacheRead:cost?.cache?.read,cacheWrite:cost?.cache?.write}).filter(([,value])=>Number.isFinite(value) && value>=0));
-    // V1 normalizes absent prices to zero. Only a priced catalog entry can
-    // establish that those zero components were part of a published rate.
+    const [health,registry,models]=await Promise.all([api('/info'),api('/provider').catch(()=>[]),api('/model').catch(()=>[])]);
+    const source=registry.find(item=>item.id===provider) || options?.provider?.[provider];
+    const entry=models.find(item=>item.providerID===provider && item.id===id) || source?.models?.[id];
+    const cost=Array.isArray(entry?.cost) ? entry.cost[0] : entry?.cost;
+    const rates=Object.fromEntries(Object.entries({input:cost?.input,output:cost?.output,
+        cacheRead:cost?.cache?.read ?? cost?.cache_read,cacheWrite:cost?.cache?.write ?? cost?.cache_write})
+        .filter(([,value])=>Number.isFinite(value) && value>=0));
     emit({kind:'settings',model,version:safeLabel(health?.version),provider:safeLabel(source?.name),
         name:safeLabel(entry?.name),context:Number.isSafeInteger(entry?.limit?.context) ? entry.limit.context : undefined,
         rates:Object.values(rates).some(value=>value>0) ? rates : undefined});

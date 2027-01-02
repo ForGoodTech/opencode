@@ -68,4 +68,4 @@ await window.SurestInfoAppSurface.copy(pngBlob) for image/png or text/plain,
 or await window.SurestInfoAppSurface.download(jpegBlob, 'picture.jpg').
 Use a canvas and toBlob for PNG and atob for JPEG data URLs. Show success
 or failure in the app. Use mediaMode "side" to keep video available.
-Use apply_patch if provided instead of write or edit. Respect tool grants.
+Use patch if provided instead of write or edit. Respect tool grants.

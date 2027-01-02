@@ -84,7 +84,7 @@ const mock = createServer(async (req,res)=>{
     if (input.includes('Test visual tool preview')) {
         if (preview===undefined) {
             preview=false;
-            frames=tool('read',{filePath:join(home,'test-preview.png')},'image-read');
+            frames=tool('read',{path:join(home,'test-preview.png')},'image-read');
         } else preview=input.includes('data:image/jpeg;base64,');
     }
     if (input.includes('Check Playwright tool')) {
@@ -108,17 +108,17 @@ const mock = createServer(async (req,res)=>{
     }
     if (!published && input.includes('Build the viewer sample') && tools?.some(t=>t.function.name==='write')) {
         published=true;
-        const args={filePath:join(home,'app-surface/index.html'),content:'<button>Sample</button>'};
+        const args={path:join(home,'app-surface/index.html'),content:'<button>Sample</button>'};
         frames=[[{role:'assistant',content:'Preparing the app.'},null],[{tool_calls:[{index:0,id:'app',type:'function',function:{
             name:'write',arguments:JSON.stringify(args)}}]},null],[{},'tool_calls']];
     }
     if (studio && input.includes(movie)) {
-        if (step===0 && tools.some(t=>t.function.name==='apply_patch')) {
+        if (step===0 && tools.some(t=>t.function.name==='patch')) {
             const patchText=['*** Begin Patch','*** Add File: render.py',...render.split('\n').map(line=>'+'+line),'*** End Patch'].join('\n');
-            frames=tool('apply_patch',{patchText},'script');
+            frames=tool('patch',{patchText},'script');
             step++;
-        } else if (step===1 && tools.some(t=>t.function.name==='bash')) {
-            frames=tool('bash',{command:'python3 render.py',description:'Render the narrated card'},'render');
+        } else if (step===1 && tools.some(t=>t.function.name==='shell')) {
+            frames=tool('shell',{command:'python3 render.py',description:'Render the narrated card'},'render');
             step++;
         }
     } else if (input.includes(card)) {
@@ -126,22 +126,22 @@ const mock = createServer(async (req,res)=>{
             generated=true;
             frames=[[{role:'assistant',tool_calls:[{index:0,id:'card',type:'function',function:{
                 name:'surestinfo_generate_image',arguments:JSON.stringify({prompt:card,bundle:true})}}]},null],[{},'tool_calls']];
-        } else if (studio && !displayed && tools.some(t=>t.function.name==='bash')) {
+        } else if (studio && !displayed && tools.some(t=>t.function.name==='shell')) {
             displayed=true;
             const command=`test -z "$OPENCODE_CONFIG_CONTENT$OPENCODE_SERVER_PASSWORD" &&
 cp /opt/surestinfo/examples/picture/* app-surface/ &&
 python3 -c 'import glob,json,os;os.chdir("app-surface");open("data.json","w").write("{}");json.dump(dict(files=glob.glob("generated-*.txt"),mediaMode="side"),open("manifest.json","w"))'`;
-            frames=tool('bash',{command,description:'Create the web app'},'app');
+            frames=tool('shell',{command,description:'Create the web app'},'app');
         }
     } else if (model==='gpt-6.3-astra') {
         const path=input.includes('Test move') ? 'move' : input.includes('Test outside') ? 'outside.txt' : 'app-surface/gpt.txt';
-        if (!patches.has(path) && tools?.some(t=>t.function.name==='apply_patch')) {
+        if (!patches.has(path) && tools?.some(t=>t.function.name==='patch')) {
             patches.add(path);
             const patchText=path==='move'
                 ? '*** Begin Patch\n*** Update File: app-surface/gpt.txt\n*** Move to: outside.txt\n@@\n-patched\n+changed\n*** End Patch'
                 : '*** Begin Patch\n*** Add File: '+path+'\n+patched\n*** End Patch';
             frames=[[{role:'assistant',tool_calls:[{index:0,id:'patch',type:'function',function:{
-                name:'apply_patch',arguments:JSON.stringify({patchText})}}]},null],[{},'tool_calls']];
+                name:'patch',arguments:JSON.stringify({patchText})}}]},null],[{},'tool_calls']];
         }
     }
     for (const [delta,finish_reason] of frames) {
@@ -165,11 +165,12 @@ const config = {
 // Record the process identity across requests and simulate a server failure.
 const binary = process.env.PATH.split(':').map(dir=>join(dir,'opencode')).find(existsSync);
 assert.ok(binary);
-await writeFile(join(home,'opencode'), `#!/bin/sh
+const bin=await mkdtemp(join(home,'bin-'));
+await writeFile(join(bin,'opencode'), `#!/bin/sh
 echo $$ > "$HOME/pid"
 exec "$BINARY" "$@"
 `,{mode:0o700});
-env.PATH = home+':'+env.PATH;
+env.PATH = bin+':'+env.PATH;
 env.BINARY = binary;
 const pid = async ()=>Number(await readFile(join(home,'pid'),'utf8'));
 await writeFile(join(home,'fixture.mjs'),`
@@ -273,7 +274,7 @@ try {
     const review=await run({type:'oc.prompt',text:'Check plan tools',agent:'plan',model:'test/local'});
     assert.ok(plan.includes('si_inspect_directory'));
     assert.equal(inspected,true,'Plan must return project metadata from the tool');
-    assert.ok(!plan.some(name=>name.startsWith('si_team_') || ['write','edit','bash','apply_patch','surestinfo_generate_image'].includes(name)));
+    assert.ok(!plan.some(name=>name.startsWith('si_team_') || ['write','edit','shell','patch','surestinfo_generate_image'].includes(name)));
     await run({type:'oc.delete',session:review.find(e=>e.kind==='created').session});
     const vision=await run({type:'oc.prompt',text:'Test visual tool preview',agent:'plan',model:'test/local'});
     assert.equal(preview,true,'the provider must receive a bounded JPEG instead of the tool PNG');
@@ -333,7 +334,7 @@ try {
     assert.deepEqual(local.slice(0,cut),(await run({type:'oc.list'})).filter(e=>e.kind==='session'));
     assert.deepEqual(local.slice(cut+1),history.filter(e=>!['runtime','model'].includes(e.kind)));
     const turns=history.filter(e=>e.kind==='message' && e.role==='user');
-    const tailId=history.filter(e=>e.kind==='message').at(-1).messageId;
+    const tailId=turns.at(-1).tailId;
     assert.equal(picture.find(e=>e.kind==='final').turnId,turns.at(-1).messageId);
     assert.equal(picture.find(e=>e.kind==='final').tailId,tailId);
     const previous=await readFile(join(home,'app-surface/index.html'),'utf8');
@@ -352,7 +353,7 @@ try {
     await run({type:'oc.delete',session:deadline.find(e=>e.kind==='created').session});
     assert.equal(await pid(),first);
     assert.ok(Number.isSafeInteger(first) && first > 1);
-    process.kill(-first, 'SIGKILL'); // Include the npm launcher and its native child.
+    process.kill(-first, 'SIGKILL'); // Include the native server and its child processes.
     await delay(200);
     const restored = await run({type:'oc.list'});
     assert.ok(restored.some(e=>e.session===session));
