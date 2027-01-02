@@ -1,0 +1,158 @@
+name: Upgrade OpenCode
+
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Prepare an import or publish an approved upgrade
+        type: choice
+        options:
+          - prepare
+          - publish
+        default: prepare
+        required: true
+      review_pr:
+        description: Approved review PR number (publish only)
+        type: string
+        required: false
+  schedule:
+    - cron: '37 */6 * * *'
+
+permissions: {}
+
+concurrency:
+  group: surestinfo-opencode-upgrade
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: >-
+      github.repository == 'ForGoodTech/opencode' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'schedule' || inputs.operation == 'prepare')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      release: ${{ steps.release.outputs.release }}
+    steps:
+      - name: Check out fork main
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Find the latest official stable release
+        id: release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUSH_TOKEN_CONFIGURED: ${{ secrets.OPENCODE_UPGRADE_PUSH_TOKEN != '' }}
+        run: bash ext/opencode-upgrade/upgrade.sh plan
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        if: steps.release.outputs.release != ''
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - name: Import the official release
+        if: steps.release.outputs.release != ''
+        env:
+          OPENCODE_RELEASE: ${{ steps.release.outputs.release }}
+          GH_TOKEN: ${{ github.token }}
+        run: bash ext/opencode-upgrade/upgrade.sh prepare
+
+      - name: Test the pinned CLI against local inference
+        if: steps.release.outputs.release != ''
+        working-directory: ext
+        env:
+          RELEASE: ${{ steps.release.outputs.release }}
+        run: |
+          bash docker/pi/install-opencode.sh "${RELEASE#v}" "$RUNNER_TEMP"
+          export PATH="$RUNNER_TEMP:$PATH"
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg
+          if [[ ! -x /usr/bin/chromium ]]; then
+            sudo ln -s "$(command -v google-chrome)" /usr/bin/chromium
+          fi
+          npm install --prefix "$RUNNER_TEMP/tools" --ignore-scripts @playwright/mcp@0.0.88 chrome-devtools-mcp@1.9.0
+          export PATH="$RUNNER_TEMP/tools/node_modules/.bin:$PATH"
+          node examples/turns.test.mjs
+          node examples/inspection.test.mjs
+          node examples/smoke.test.mjs
+          node examples/service.test.mjs
+
+      - name: Upload the imported candidate
+        if: steps.release.outputs.release != ''
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: opencode-import-candidate
+          path: ${{ runner.temp }}/opencode-import
+          if-no-files-found: error
+
+  propose:
+    needs: build
+    if: needs.build.outputs.release != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Check out the same fork revision
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Download the imported candidate
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: opencode-import-candidate
+          path: ${{ runner.temp }}/opencode-import
+
+      - name: Verify and push the review branches
+        shell: bash
+        env:
+          OPENCODE_UPGRADE_PUSH_TOKEN: ${{ secrets.OPENCODE_UPGRADE_PUSH_TOKEN }}
+        run: bash ext/opencode-upgrade/upgrade.sh stage-review
+
+      - name: Record the exact commits for approval
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: opencode-import-review
+          path: ${{ runner.temp }}/opencode-import-review.json
+          if-no-files-found: error
+
+      - name: Open the focused draft review PR
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash ext/opencode-upgrade/upgrade.sh open-review
+
+  publish:
+    if: >-
+      github.repository == 'ForGoodTech/opencode' && github.ref == 'refs/heads/main' &&
+      github.event_name == 'workflow_dispatch' && inputs.operation == 'publish'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Check out fork main
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Publish the approved import
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OPENCODE_UPGRADE_PUSH_TOKEN: ${{ secrets.OPENCODE_UPGRADE_PUSH_TOKEN }}
+          REVIEW_PR: ${{ inputs.review_pr }}
+        run: bash ext/opencode-upgrade/upgrade.sh publish

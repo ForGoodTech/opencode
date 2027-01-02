@@ -1,11 +1,11 @@
-// Avoid copying OpenCode configuration and server passwords into child
-// process environments. The user container remains the trust boundary.
-export default async function build() {
-    return {
-        'shell.env': async (_,output)=>{
+// Do not pass the native server credentials or operator config to Build commands.
+export default {
+    id:'surestinfo.build',
+    async setup({shell}) {
+        await shell.hook('create.before',({env})=>{
             for (const name of ['OPENCODE_CONFIG_CONTENT','OPENCODE_SERVER_PASSWORD','OPENCODE_SERVER_USERNAME']) {
-                output.env[name]='';
+                env[name]='';
             }
-        }
-    };
-}
+        });
+    }
+};

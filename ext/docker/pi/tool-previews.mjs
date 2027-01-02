@@ -28,7 +28,7 @@ function resize(url) {
     }
 }
 
-export default async function previews() {
+export default {id:"surestinfo.previews",async setup({session}) {
     const cache=new Map();
     function preview(url) {
         if (typeof url!=='string' || url.length>8*1024*1024) return;
@@ -39,39 +39,31 @@ export default async function previews() {
         }
         return cache.get(key);
     }
-    return {
-        'experimental.chat.messages.transform':async (_, output)=>{
+    await session.hook('context',output=>{
             let remaining=count,attempts=count*2;
             const seen=new Set();
             // Start with the most recent tool results, then leave the
             // chronological order of the surviving parts intact.
             for (let index=output.messages.length-1;index>=0;index--) {
                 const message=output.messages[index];
-                if (message.info.role!=='assistant') continue;
-                const parts=message.parts.slice();
-                let changed=false;
-                for (let i=parts.length-1;i>=0;i--) {
-                    const part=parts[i];
-                    if (part.type!=='tool' || part.state.status!=='completed' || !part.state.attachments?.some(image)) continue;
-                    const attachments=[];
-                    for (const attachment of part.state.attachments) {
-                        if (!image(attachment)) {
-                            attachments.push(attachment);
-                            continue;
-                        }
+                if (message.role!=='tool' && message.role!=='assistant') continue;
+                const content=message.content.map(part=>{
+                    if (part.type!=='tool-result' || part.result.type!=='content' || !part.result.value.some(image)) return part;
+                    const value=[];
+                    for (const file of part.result.value) {
+                        if (!image(file)) {value.push(file);continue;}
                         if (!remaining || !attempts) continue;
                         attempts--;
-                        const url=preview(attachment.url);
-                        if (!url || seen.has(url)) continue;
-                        seen.add(url);
+                        const uri=preview(file.uri);
+                        if (!uri || seen.has(uri)) continue;
+                        seen.add(uri);
                         remaining--;
-                        attachments.push({...attachment,mime:'image/jpeg',url});
+                        value.push({...file,mime:'image/jpeg',uri});
                     }
-                    changed=true;
-                    parts[i]={...part,state:{...part.state,attachments,output:part.state.output+'\n'+note}};
-                }
-                if (changed) output.messages[index]={...message,parts};
+                    value.push({type:'text',text:note});
+                    return {...part,result:{type:'content',value}};
+                });
+                output.messages[index]={...message,content};
             }
-        }
-    };
-}
+    });
+}};

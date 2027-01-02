@@ -1,16 +1,18 @@
 FROM node:24-bookworm-slim
-ARG OPENCODE_VERSION=1.2.27
+ARG OPENCODE_VERSION=2.7.0
 ARG CHROME_MCP_VERSION=1.9.0
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates chromium dnsutils ffmpeg fontconfig fonts-dejavu-core fonts-firacode fonts-inter fonts-lato \
     fonts-liberation fonts-noto-cjk fonts-noto-color-emoji fonts-noto-core fzf git jq postgresql-client \
     pulseaudio pulseaudio-utils python3 ripgrep xauth xvfb zsh \
     && rm -rf /var/lib/apt/lists/* \
-    && npm install --global playwright@1.66.1 @playwright/mcp@0.0.88 "chrome-devtools-mcp@${CHROME_MCP_VERSION}" "opencode-ai@${OPENCODE_VERSION}" \
+    && npm install --global playwright@1.66.1 @playwright/mcp@0.0.88 "chrome-devtools-mcp@${CHROME_MCP_VERSION}" \
     && mkdir -p /opt/google/chrome && ln -s /usr/bin/chromium /opt/google/chrome/chrome \
     && npm cache clean --force
 # Same pinned CPU voice model and Python wheels as the video studio.
 RUN apt-get update && apt-get install -y --no-install-recommends python3-venv curl libgomp1 libsndfile1 espeak-ng \
     && rm -rf /var/lib/apt/lists/*
+COPY install-opencode.sh opencode.sha256 /opt/
+RUN bash /opt/install-opencode.sh "$OPENCODE_VERSION" /usr/local/bin
 COPY --chmod=0644 speech.lock models.sh /opt/
 RUN python3 -m venv /opt/speech && /opt/speech/bin/pip install --no-cache-dir --only-binary=:all: --require-hashes -r /opt/speech.lock
 RUN bash /opt/models.sh

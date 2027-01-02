@@ -25,20 +25,21 @@ try {
 
     const png=color=>'data:image/png;base64,'+execFileSync('ffmpeg',['-v','error','-f','lavfi','-i','color='+color+':s=800x600',
         '-frames:v','1','-threads','1','-f','image2pipe','-c:v','png','pipe:1'],{maxBuffer:512*1024}).toString('base64');
-    const frames=['red','green','blue','yellow','black','white'].map(color=>({mime:'image/png',url:png(color)}));
-    const state={status:'completed',attachments:frames,output:'Read six frames'};
-    const human={info:{role:'user'},parts:[{type:'file',...frames[0]}]};
-    const tool={info:{role:'assistant'},parts:[{type:'tool',state}]};
+    const frames=['red','green','blue','yellow','black','white'].map(color=>({type:'file',mime:'image/png',uri:png(color)}));
+    const human={role:'user',content:[frames[0]]};
+    const tool={role:'tool',content:[{type:'tool-result',result:{type:'content',value:frames}}]};
     const output={messages:[human,tool]};
-    const plugin=await previews();
-    await plugin['experimental.chat.messages.transform']({},output);
+    await previews.setup({session:{hook:(name,callback)=>{
+        assert.equal(name,'context');
+        callback(output);
+    }}});
     assert.equal(output.messages[0],human);
-    assert.equal(state.attachments.length,6,'do not mutate saved parts');
-    const images=output.messages[1].parts[0].state.attachments;
+    assert.equal(frames.length,6,'do not mutate saved parts');
+    const images=output.messages[1].content[0].result.value.filter(file=>file.type==='file');
     assert.equal(images.length,4);
     for (const frame of images) {
         assert.equal(frame.mime,'image/jpeg');
-        assert.ok(frame.url.startsWith('data:image/jpeg;base64,') && frame.url.length<128*1024);
+        assert.ok(frame.uri.startsWith('data:image/jpeg;base64,') && frame.uri.length<128*1024);
     }
 
     const video=captureVideos();

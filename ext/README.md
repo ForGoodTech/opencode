@@ -1,7 +1,7 @@
 # OpenCode extensions for SurestInfo
 
-The integration lives under ext. The rest of this checkout follows upstream
-OpenCode v1.2.27. The SurestInfo workspace pins the fork as its opencode
+The integration lives under ext and .github/workflows/surestinfo-opencode-upgrade.yml. All other files follow upstream
+OpenCode v2.7.0. The SurestInfo workspace pins the fork as its opencode
 submodule and owns the WebRTC gateway, operator configuration and browser UI.
 
 ## Layout
@@ -11,7 +11,7 @@ submodule and owns the WebRTC gateway, operator configuration and browser UI.
 - docker/pi-camera and docker/pi-web provide optional tooling layers on the
   base image. They inherit the same request protocol.
 - app-server-protocol-export/openapi.json points to the OpenAPI schema shipped
-  with the upstream SDK so there is only one copy. The .opencode-release
+  with the upstream protocol package so there is only one copy. The .opencode-release
   file pins the CLI version used by the image builders.
 - examples/smoke.test.mjs exercises streaming, session lookup, resume and
   history with the real OpenCode CLI and a local inference fixture.
@@ -42,7 +42,35 @@ node examples/surface.test.mjs
 node examples/media.test.mjs
 ```
 
-For an upgrade, create a new branch at the desired upstream release tag,
-replay the ext changes, update the release marker, image defaults and
-documentation, and rerun the checks. Build and test the images before
-advancing the workspace gitlink and its default gateway image tag together.
+## Upgrade OpenCode
+
+In ForGoodTech/opencode, enable Actions on the default main branch and allow
+GitHub Actions to create pull requests. Set the repository Actions secret
+`OPENCODE_UPGRADE_PUSH_TOKEN` to a fine-grained token limited to this fork
+with Contents and Workflows read/write. The latter lets official releases
+update upstream workflow files. The workflow uses its separate GitHub token
+to create the review, so the owner can approve it. Protect main and restrict
+changes to this workflow and its scripts to trusted maintainers.
+
+The scheduled check runs every six hours. To check immediately, run
+**Upgrade OpenCode** on main with **prepare**. The job skips older, current,
+and already proposed releases. Manual preparation can retry a closed review.
+It verifies the previous release, imports the official tag as a second
+parent, checks that the overlay is unchanged and updates the runtime
+version and Linux ARM64 and x64 SHA-256 pins. The build job runs CLI tests
+with loopback inference before a separate job verifies and pushes the draft.
+If upstream changes a required API, adapt the bridge and tests before retrying.
+
+Review the upstream release and the focused pin diff. Mark the draft ready,
+approve the exact head as the owner and leave it open. Run **Upgrade OpenCode**
+on main with **publish** and its PR number. The workflow checks the successful
+run, review receipt, tag, approval and unchanged main. One atomic push advances
+main and creates `surestinfo/archive-main-<old-sha>` and `surestinfo/pin-<new-sha>`.
+Keep both tags. A changed main or expired receipt requires fresh preparation.
+The initial v2 upgrade must retain the upstream merge commit when merged.
+
+In the workspace, advance the gitlink to the published pin and update the
+gateway defaults and fixtures in the same PR. Run image and managed workspace
+tests before releasing. Back up existing project homes before first starting
+v2, which migrates native databases. Restore the backup with the prior image
+if rolling back.

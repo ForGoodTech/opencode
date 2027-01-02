@@ -1,7 +1,7 @@
 # OpenCode runtime image
 
 Run build_image.sh with an optional image tag. The default image is
-surestinfo-opencode:1.2.27. Build from this directory to keep the Docker context
+surestinfo-opencode:2.7.0. Build from this directory to keep the Docker context
 limited to the bridge. The image installs the pinned upstream CLI release.
 
 ## Managed service
@@ -97,9 +97,8 @@ or syncing replays both streams. Build can write app files if the gateway
 enables `SURESTINFO_APP_WRITES=1` and operator permissions permit it. The
 Plan and report agents receive no new write permissions.
 
-Scoped Build exposes the 1.2.27 patch editor to GPT models, subject to the
-same edit rules. The local guard rejects compound rename operations because
-that release checks only their source against the edit path rules.
+Scoped Build uses the same edit rules for patch and write. A local guard
+requires separate add and delete operations for renames.
 
 Development gateways may set `SURESTINFO_PROJECT_BUILD=1` alongside
 `SURESTINFO_APP_WRITES=1` for trusted Build sessions. This enables ordinary

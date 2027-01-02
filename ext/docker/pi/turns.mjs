@@ -2,7 +2,7 @@
 // transcript. Never send tool arguments, results or private reasoning.
 const tools = new Map([
     ['read','File read'], ['write','File write'], ['edit','File edit'],
-    ['apply_patch','Patch'], ['bash','Command'], ['glob','File search'],
+    ['patch','Patch'], ['shell','Command'], ['glob','File search'],
     ['grep','Text search'], ['webfetch','Web request'], ['websearch','Web search'],
     ['surestinfo_generate_image','Image generation']
 ]);
@@ -11,7 +11,7 @@ function visible(part) {
     return part.type==='text' && !part.synthetic && !part.ignored && part.text?.trim();
 }
 
-function entry(part) {
+export function entry(part) {
     if (visible(part)) return part.text;
     if (part.type!=='tool') return;
     const name=tools.get(part.tool) || 'Tool';
@@ -33,8 +33,7 @@ export function reply(previous, result, text) {
     text('text',result.parts.slice(split).filter(visible).map(p=>p.text).join('\n'));
 }
 
-export function history(rows, emit, text) {
-    const tailId=rows.at(-1)?.info.id;
+export function history(rows, emit, text, tailId=rows.at(-1)?.info.id) {
     const turns=new Map();
     for (const row of rows) {
         if (row.info.role==='user') turns.set(row.info.id,{prompt:row,answers:[]});
@@ -95,4 +94,29 @@ export function observe(session,emit) {
         return Array.from(messages).flatMap(([id,parts])=>id===info.id ? [] : [...parts.values()]);
     }
     return {update,previous};
+}
+
+// Both the API and the read-only SQLite reader use these v2 boundaries.
+// Idle markers are part of the native tail, but never a visible message.
+export function transcript(messages) {
+    const rows=[];
+    let prompt;
+    for (const item of messages) {
+        if (item.type==='user') {
+            prompt={info:{id:item.id,role:'user'},parts:[{type:'text',text:item.text},
+                ...(item.files||[]).map(()=>({type:'file',mime:'image/*'}))]};
+            rows.push(prompt);
+        } else if (item.type==='assistant' && prompt) {
+            prompt.info.agent=item.agent;
+            rows.push({info:{id:item.id,parentID:prompt.info.id,role:'assistant',time:item.time,
+                tokens:item.tokens,finish:item.finish,error:item.error},
+                parts:item.content.map(part=>part.type==='tool' ? {...part,tool:part.name} : part)});
+        } else if (item.type==='idle') {
+            if (prompt && item.outcome!=='succeeded' && rows.at(-1)?.info.role==='assistant') {
+                rows.at(-1).info.error=item.error || {type:item.outcome};
+            }
+            prompt=undefined;
+        }
+    }
+    return rows;
 }

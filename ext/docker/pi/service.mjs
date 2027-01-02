@@ -28,7 +28,7 @@ const connections = platform && process.env.SURESTINFO_CONNECTIONS==='1';
 const writes = platform && process.env.SURESTINFO_APP_WRITES==='1';
 const project = writes && process.env.SURESTINFO_PROJECT_BUILD==='1';
 const port = process.env.SURESTINFO_PORT || '4096';
-const base = 'http://127.0.0.1:'+port;
+const base = 'http://127.0.0.1:'+port+'/api';
 const frame = process.env.CAMERA_LATEST_FRAME_PATH;
 const camera = platform && frame?.startsWith(join(tmpdir(),'camera')+'/') ? join(tmpdir(),'camera-instructions.md') : '';
 if (camera) writeFileSync(camera,`For live camera analysis, use the read tool on ${frame} when a frame is available.\n`,{mode:0o600});
@@ -40,8 +40,8 @@ let teamSession;
 
 async function healthy() {
     if (!server || server.exitCode !== null || server.signalCode !== null) return false;
-    return fetch(base+'/global/health', {headers, signal:AbortSignal.timeout(1500)})
-        .then(res=>res.ok && res.json()).then(body=>!!body.healthy).catch(()=>false);
+    return fetch(base+'/info', {headers, signal:AbortSignal.timeout(1500)})
+        .then(res=>res.ok && res.json()).then(body=>!!body.version).catch(()=>false);
 }
 
 async function stop() {
@@ -168,9 +168,6 @@ async function serve(line, emit, controller) {
                 if (full) options.instructions.push(fileURLToPath(new URL('./project.md',import.meta.url)));
                 options.plugin = [...(options.plugin||[]),new URL(full?'./build.mjs':'./scoped.mjs',import.meta.url).href];
                 options.agent = {...options.agent,build:{...options.agent?.build,permission:{
-                    // 1.2.27 filters GPT's apply_patch separately from write/edit.
-                    // The patch tool then checks every changed path against edit.
-                    ...(options.permission.apply_patch===undefined ? {apply_patch:'allow'} : {}),
                     ...(full ? {bash:'allow',external_directory:{'/opt/surestinfo/examples/*':'allow'}} : {}),
                     edit:full ? 'allow' : {'*':'deny','app-surface/*':'allow',[process.cwd().slice(1)+'/app-surface/*']:'allow',
                         [presentationFile]:'allow',[process.cwd().slice(1)+'/'+presentationFile]:'allow'}
@@ -210,7 +207,7 @@ async function serve(line, emit, controller) {
             // A reconnect can list threads while a scheduled member runs.
             if (frame.kind==='session' && frame.session===teamSession) return;
             emit(frame);
-        }, {headers, signal});
+        }, {headers, signal, options});
         signal.throwIfAborted();
         if (present && !failed) {
             stage='presentation';
