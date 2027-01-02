@@ -1,13 +1,11 @@
 import assert from 'node:assert/strict';
-import {history,observe,reply} from '../docker/pi/turns.mjs';
+import {history,observe,reply,transcript,entry} from '../docker/pi/turns.mjs';
 
 const user={sessionID:'s',role:'user',id:'u'};
 const first={sessionID:'s',role:'assistant',id:'a',parentID:'u',finish:'tool-calls',time:{completed:1}};
 const last={...first,id:'b',finish:'stop'};
 const frames=[];
 const turn=observe('s',event=>frames.push(event));
-const message=info=>turn.update({type:'message.updated',properties:{info}});
-const update=part=>turn.update({type:'message.part.updated',properties:{part}});
 const part={sessionID:'s',messageID:'a',id:'1',type:'text',text:'Checking the files.'};
 const tool={...part,id:'2',type:'tool',tool:'read',state:{status:'completed',input:'private',output:'private'}};
 const reasoning={...part,id:'3',type:'reasoning',text:'private'};
@@ -15,28 +13,25 @@ const synthetic={...part,id:'4',synthetic:true,text:'private'};
 const final={...part,id:'6',messageID:'b',text:'Final reply'};
 const result={info:last,parts:[final]};
 
-message(user);
-message({...first,id:'old',parentID:'different'});
-update({...part,messageID:'old',text:'private'});
-message(first);
-update({...part,sessionID:'other'});
-update(synthetic);
+turn({type:'session.text.delta',data:{sessionID:'other',text:'private'}});
+turn({type:'session.renamed',data:{sessionID:'s'}});
 assert.equal(frames.length,0);
-update(reasoning);
-turn.update({type:'message.part.delta',properties:{sessionID:'s',messageID:'a',partID:'3',field:'text',delta:'private'}});
-update(part);
-update({...tool,state:{status:'running'}});
-update(tool);
-message(last);
-update(final);
+turn({type:'session.text.delta',data:{sessionID:'s',text:'private'}});
+const converted=transcript([
+    {id:'u',type:'user',text:'Prompt'},
+    {id:'a',type:'assistant',agent:'plan',content:[reasoning,part,{...tool,name:'read'},synthetic]},
+    {id:'b',type:'assistant',agent:'plan',content:[final],time:{completed:1}},
+    {id:'idle',type:'idle',outcome:'succeeded'}
+]);
+assert.equal(converted[0].info.agent,'plan');
 const live=[];
-reply(turn.previous(last),result,(kind,text)=>live.push({kind,text}));
+reply(converted[1].parts.map(entry),converted[2],(kind,text)=>live.push({kind,text}));
 assert.deepEqual(live,[
     {kind:'intermediate',text:part.text},
     {kind:'intermediate',text:'File read completed.'},
     {kind:'text',text:final.text}
 ]);
-assert.equal(frames.at(-1).sequence,6);
+assert.equal(frames.at(-1).sequence,1);
 assert.ok(frames.every(frame=>frame.kind==='activity' && Object.keys(frame).length===2));
 
 const rows=[

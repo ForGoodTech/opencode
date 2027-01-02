@@ -1,34 +1,36 @@
-import {message} from './native-request.mjs';
-import {history,observe,reply} from './turns.mjs';
+import {wait} from './native-request.mjs';
+import {history,reply,transcript,entry,observe} from './turns.mjs';
 import {images} from './files.mjs';
-import {settings} from './settings.mjs';
-// OpenCode v1 sessions and message parts are native to this runtime.
+import {catalog,settings} from './settings.mjs';
+// OpenCode v2 sessions and message parts are native to this runtime.
 // Pass only fixed categories across the boundary. Provider messages can
 // contain account identifiers, response bodies and credential material.
 function failure(error) {
-    const code = error.data?.statusCode;
-    if (code === 402 && /balance is empty/i.test(error.data?.message || '')) return 'balance';
+    const code = error.status;
+    if (code === 402 && /balance is empty/i.test([error.message,error.response?.body].join(' '))) return 'balance';
     if ([400,401,402,403,404,429].includes(code)) return String(code);
     if (code===408 || code===504) return 'timeout';
     if (code >= 500 && code <= 599) return 'upstream';
-    if (error.name === 'ProviderModelNotFoundError' || error.name === 'ModelNotFoundError') return '404';
-    if (error.name === 'ProviderAuthError') return '401';
-    if (error.name === 'MessageAbortedError') return 'cancelled';
+    if (error.type === 'ProviderModelNotFoundError' || error.type === 'ModelNotFoundError') return '404';
+    if (error.type === 'ProviderAuthError') return '401';
+    if (error.type === 'MessageAbortedError') return 'cancelled';
     return 'generation';
 }
 
-export async function execute(base, request, model, emit, {headers, signal, team, permissions=[]} = {}) {
+export async function execute(base, request, model, emit, {headers, signal, team, options, permissions=[]} = {}) {
     async function api(path, body, method = body === undefined ? 'GET' : 'POST', requestSignal = signal) {
         const response = await fetch(base + path, body === undefined ? {method, headers, signal:requestSignal} : {
             method, headers:{...headers,'content-type':'application/json'}, body:JSON.stringify(body), signal:requestSignal
         });
         if (!response.ok) throw Error('OpenCode request failed');
-        return response.json();
+        if (response.status===204) return true;
+        const result=await response.json();
+        return result.data ?? result;
     }
     if (request.type==='oc.settings') {
-        const limit = AbortSignal.timeout(12000);
+        const limit = AbortSignal.timeout(30000);
         const deadline = signal ? AbortSignal.any([limit,signal]) : limit;
-        return settings(path=>api(path,undefined,'GET',deadline),request,model,emit);
+        return settings(path=>api(path,undefined,'GET',deadline),request,model,emit,options,deadline);
     }
     // Bound each frame even for JSON-escaped control characters and emoji.
     function text(kind, value) {
@@ -36,7 +38,7 @@ export async function execute(base, request, model, emit, {headers, signal, team
         for (let i=0; i<chars.length; i+=1800) emit({kind, text:chars.slice(i,i+1800).join(''),...(kind==='intermediate' && i ? {continued:true} : {})});
     }
     function session(kind, value) {
-        emit({kind, session:value.id, title:value.title.slice(0,250), createdAt:Math.floor(value.time.created/1000)});
+        emit({kind, session:value.id, title:(value.title||"Untitled").slice(0,250), createdAt:Math.floor(value.time.created/1000)});
     }
     if (request.type === 'oc.rename' || request.type === 'oc.delete') {
         if (!signal || !/^ses_[A-Za-z0-9_-]{1,100}$/.test(request.session)) throw Error('session');
@@ -51,89 +53,95 @@ export async function execute(base, request, model, emit, {headers, signal, team
             emit({kind:'deleted',session:request.session});
             return;
         }
-        session('renamed', await api(path,{title:request.text.trim()},'PATCH'));
+        await api(path,{title:request.text.trim()},'PATCH');
+        session('renamed',await api(path));
         return;
     }
     emit({kind:'model', model});
     if (request.type === 'oc.list') {
-        for (const s of await api('/session?roots=true&limit=100')) {
+        for (const s of await api('/session?limit=100')) {
             if (!s.parentID) session('session', s);
         }
         return;
     }
+    if (request.type==='oc.prompt' && options?.mcp && Object.values(options.mcp).some(m=>m.enabled!==false)) {
+        const timeout=AbortSignal.timeout(25000);
+        const deadline=signal ? AbortSignal.any([signal,timeout]) : timeout;
+        await catalog(path=>api(path,undefined,'GET',deadline),deadline).catch(()=>signal?.throwIfAborted());
+    }
     let attachments;
     try { attachments = images(request.images); }
     catch { return emit({kind:'fault',code:'attachment'}); }
-    let id = request.session;
-    if (!id && request.type === 'oc.prompt') {
-        const created = await api('/session', team ? {title:'SurestInfo Team',permission:[
-            {permission:'*',pattern:'*',action:'deny'},
-            ...permissions.map(permission=>({permission,pattern:'*',action:'allow'}))
-        ]} : {title:request.text.trim().slice(0,72)});
-        id = created.id;
+    const split=model.indexOf('/');
+    const selection={providerID:model.slice(0,split),id:model.slice(split+1)};
+    const agent=request.agent || 'build';
+    let id=request.session;
+    if (!id && request.type==='oc.prompt') {
+        const created=await api('/session',{agent,model:selection,
+            title:team ? 'SurestInfo Team' : request.text.trim().slice(0,72),
+            permissions:team ? [{action:'*',resource:'*',effect:'deny'},
+                ...permissions.map(action=>({action,resource:'*',effect:'allow'}))] : undefined});
+        id=created.id;
         session('created', created);
     }
-    const path = '/session/'+encodeURIComponent(id)+'/message';
-    if (request.type === 'oc.rewind') {
-        // OpenCode revert can change files. Delete native messages newest
-        // first, including tool steps, without replaying a prompt or editing files.
-        const recent = () => api(path+'?limit=100');
-        const rows = await recent();
-        const first = rows.findIndex(({info})=>info.role==='user' && info.id===request.turnId);
-        if (first<0 || rows.at(-1).info.id!==request.tailId ||
-            rows.slice(first).some(({info})=>info.sessionID!==id || !/^msg_[a-zA-Z0-9_-]+$/.test(info.id))) {
-            return emit({kind:'fault',code:'changed'});
-        }
-        const keep = rows[first-1]?.info.id;
+    if (!/^ses_[A-Za-z0-9_-]{1,100}$/.test(id)) throw Error('session');
+    const path='/session/'+id;
+    const recent=async()=> (await api(path+'/message?order=desc&limit=100')).reverse();
+    if (request.type==='oc.rewind') {
+        const rows=await recent();
+        const first=rows.findIndex(item=>item.type==='user' && item.id===request.turnId);
+        if (first<0 || rows.at(-1)?.id!==request.tailId) return emit({kind:'fault',code:'changed'});
         try {
-            for (const {info} of rows.slice(first).reverse()) {
-                if (await api(path+'/'+encodeURIComponent(info.id),undefined,'DELETE')!==true) throw Error();
-            }
-            const after = await recent();
-            if (keep ? after.at(-1)?.info.id!==keep : after.some(({info})=>rows.some(r=>r.info.id===info.id))) throw Error();
+            await api(path+'/revert/stage',{messageID:request.turnId,files:false});
+            await api(path+'/revert/commit',undefined,'POST');
+            if ((await recent()).some(item=>item.id===request.turnId)) throw Error();
         } catch {
+            await api(path+'/revert',undefined,'DELETE').catch(()=>{});
             return emit({kind:'fault',code:'rewind'});
         }
         emit({kind:'rewound',session:id});
         return;
     }
-    if (request.type === 'oc.history') {
-        return history(await api(path+'?limit=100'),emit,text);
+    if (request.type==='oc.history') {
+        const rows=await recent();
+        return history(transcript(rows),emit,text,rows.at(-1)?.id);
     }
-    if (request.type !== 'oc.prompt') throw Error('Unknown action');
-    const controller = new AbortController();
-    const events = await fetch(base+'/event',{headers, signal:signal ? AbortSignal.any([controller.signal, signal]) : controller.signal});
+    if (request.type!=='oc.prompt') throw Error('Unknown action');
+    if (request.session) {
+        const current=await api(path);
+        if (current.agent!==agent) await api(path+'/agent',{agent});
+        if (current.model?.id!==selection.id || current.model?.providerID!==selection.providerID)
+            await api(path+'/model',{model:selection});
+    }
+    const controller=new AbortController();
+    const events=await fetch(base+'/event',{headers,signal:signal ? AbortSignal.any([controller.signal,signal]) : controller.signal});
     if (!events.ok) throw Error('Events unavailable');
-    const turn = observe(id,emit);
-    const stream = progress(events.body,turn.update).catch(()=>{});
+    const stream=progress(events.body,observe(id,emit)).catch(()=>{});
     let stopping;
     function abort() {
-        stopping = fetch(base+'/session/'+encodeURIComponent(id)+'/abort', {
-            method:'POST', headers, signal:AbortSignal.timeout(5000)
-        }).then(res=>res.ok, ()=>false);
+        stopping=fetch(base+path+'/interrupt',{method:'POST',headers,signal:AbortSignal.timeout(5000)})
+            .then(res=>res.ok,()=>false);
     }
-    signal?.addEventListener('abort', abort, {once:true});
+    signal?.addEventListener('abort',abort,{once:true});
     try {
         signal?.throwIfAborted();
-        const split = model.indexOf('/');
-        const result = await message(base+path, {
-            agent:request.agent,
-            model:{providerID:model.slice(0,split), modelID:model.slice(split+1)},
-            parts:[{type:'text',text:request.text},...attachments]
-        },headers,signal);
+        const prompt=await api(path+'/prompt',{text:request.text,files:attachments.map(file=>({uri:file.url}))});
+        await wait(base+'/experimental'+path+'/wait',headers,signal);
         controller.abort();
         await stream;
         signal?.throwIfAborted();
-        const previous=turn.previous(result.info);
-        const final={kind:'final',turnId:result.info?.parentID,tailId:result.info?.id};
-        if (result.info?.error) {
+        const rows=await recent();
+        const first=rows.findIndex(row=>row.id===prompt.id);
+        if (first<0 || rows.at(-1)?.type!=='idle') throw Error('native');
+        const tail=rows.at(-1);
+        emit({kind:'final',turnId:prompt.id,tailId:tail.id});
+        const answers=transcript(rows.slice(first)).slice(1);
+        const result=answers.at(-1);
+        if (tail.outcome!=='succeeded' || !result || result.info.error) {
             if (!signal) throw Error('Generation failed');
-            emit(final);
-            emit({kind:'fault',code:failure(result.info.error)});
-            return;
+            return emit({kind:'fault',code:failure(tail.error || result?.info.error || {})});
         }
-        emit(final);
-        reply(previous,result,text);
+        reply(answers.slice(0,-1).flatMap(row=>row.parts.map(entry)),result,text);
     } catch (error) {
         if (!stopping) abort();
         if (!signal || signal.aborted) throw error;
