@@ -15,6 +15,8 @@ export function prepare({request, config}) {
         options.permission.external_directory={'*':'deny',[join(camera,'*')]:'allow'};
     }
     options.share = 'disabled';
+    options.automations = false;
+    options.update = 'disable';
     if (Object.values(options.permission).includes('ask')) throw Error('policy');
     return {models, options, model:request.model || config.model};
 }

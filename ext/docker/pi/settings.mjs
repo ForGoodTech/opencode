@@ -63,13 +63,21 @@ function safeLabel(value) {
     return typeof value==='string' && !/[\x00-\x1f\x7f]/.test(value) ? value.slice(0,160) : undefined;
 }
 
-export async function settings(api, {action}, model, emit, options) {
+// OpenCode v2 returns before its MCP catalog is populated. Bound the
+// initial wait so an unavailable optional integration cannot block a turn.
+export async function catalog(api,signal) {
+    const end=Date.now()+15000;
+    let statuses=await api('/mcp');
+    while (Date.now()<end && (!statuses.length || statuses.some(item=>item.status.status==='pending'))) {
+        await delay(250,undefined,{signal});
+        statuses=await api('/mcp');
+    }
+    return statuses;
+}
+
+export async function settings(api, {action}, model, emit, options, signal) {
     if (action==='mcp') {
-        let statuses=await api('/mcp');
-        for (let i=0;i<60 && (!statuses.length || statuses.some(item=>item.status.status==='pending'));i++) {
-            await delay(250);
-            statuses=await api('/mcp');
-        }
+        const statuses=await catalog(api,signal);
         for (const {name,status:info} of statuses) {
             if (!/^[a-zA-Z0-9_-]{1,80}$/.test(name) || name.startsWith('si_')) continue;
             emit({kind:'mcp',name,state:states.has(info?.status) ? info.status : 'unchecked'});

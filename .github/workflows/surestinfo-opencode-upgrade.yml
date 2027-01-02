@@ -79,6 +79,7 @@ jobs:
           fi
           npm install --prefix "$RUNNER_TEMP/tools" --ignore-scripts @playwright/mcp@0.0.88 chrome-devtools-mcp@1.9.0
           export PATH="$RUNNER_TEMP/tools/node_modules/.bin:$PATH"
+          bash opencode-upgrade/test.sh
           node examples/turns.test.mjs
           node examples/inspection.test.mjs
           node examples/smoke.test.mjs

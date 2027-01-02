@@ -58,7 +58,7 @@ The service accepts one request at a time over a Unix socket in private
 temporary storage. It checks the native server on loopback and starts it with
 a random password on first use. Selecting another allowed model keeps the
 same server. Changed configuration or a failed health check causes a restart
-on the next request. Aborting a prompt calls the native session abort route.
+on the next request. Aborting a prompt calls the native session interrupt route.
 A disconnected client can leave work running for up to 20 minutes. No prompt
 is automatically resubmitted. SIGTERM shuts down the native process group.
 
@@ -70,9 +70,8 @@ and history groups native text parts by message. The managed gateway can
 rename a session with oc.rename and delete one with oc.delete. Deletion
 includes native child sessions. The adapter checks that the session is
 absent before acknowledging deletion. With rewind support, oc.rewind checks
-the selected user message ID and the last native message ID, then deletes
-the selected turn and newer messages in reverse order. It does not roll back
-project files. On interruption reload the thread before attempting another edit.
+the selected user message ID and the last native message ID, then stages
+and commits a native revert with files disabled. Project files stay in place. On interruption reload the thread before attempting another edit.
 
 ### Platform subscription
 

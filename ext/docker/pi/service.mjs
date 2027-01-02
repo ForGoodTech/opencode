@@ -49,8 +49,7 @@ async function stop() {
     server = undefined;
     if (!child || child.exitCode !== null || child.signalCode !== null || !child.pid) return;
     const exited = once(child, 'exit');
-    // The npm launcher can spawn a second process. Signal the whole
-    // dedicated group so a replacement cannot inherit a stale server.
+    // Stop the entire process group, including local MCP servers.
     function terminate(signal) {
         try { process.kill(-child.pid, signal); }
         catch (err) { if (err.code !== 'ESRCH') throw err; }
@@ -157,7 +156,7 @@ async function serve(line, emit, controller) {
         const {model, models, options} = prepare(input);
         let tools=false;
         if (platform) {
-            options.plugin=[...(options.plugin||[]),new URL('./tool-previews.mjs',import.meta.url).href];
+            options.plugin=[...(options.plugin||[]),new URL('./plugins/tool-previews',import.meta.url).href];
             // Honor explicit operator permission and tool policy.
             if (!input.config.permission && !options.tools) inspect?.(options);
             options.instructions = [...(options.instructions||[]),fileURLToPath(new URL('./runtime.md',import.meta.url))];
@@ -166,7 +165,7 @@ async function serve(line, emit, controller) {
                 const full = project && options.permission.bash===undefined &&
                     input.config.permission?.['*']===undefined && !options.tools && !options.agent?.build?.tools;
                 if (full) options.instructions.push(fileURLToPath(new URL('./project.md',import.meta.url)));
-                options.plugin = [...(options.plugin||[]),new URL(full?'./build.mjs':'./scoped.mjs',import.meta.url).href];
+                options.plugin = [...(options.plugin||[]),new URL(full?'./plugins/build':'./plugins/scoped',import.meta.url).href];
                 options.agent = {...options.agent,build:{...options.agent?.build,permission:{
                     ...(full ? {bash:'allow',external_directory:{'/opt/surestinfo/examples/*':'allow'}} : {}),
                     edit:full ? 'allow' : {'*':'deny','app-surface/*':'allow',[process.cwd().slice(1)+'/app-surface/*']:'allow',

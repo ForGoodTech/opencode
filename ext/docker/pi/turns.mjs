@@ -55,45 +55,17 @@ export function history(rows, emit, text, tailId=rows.at(-1)?.info.id) {
     }
 }
 
-// The native event endpoint covers the whole server. Follow only the user
-// message created after this subscription and its assistant children.
+// The native event stream covers the entire server. Forward only counts
+// for this session and never the content of a delta or a tool call.
 export function observe(session,emit) {
-    let user,sequence=0,sent=0,last=0;
-    const messages=new Map();
-    function flush() {
-        if (sent===sequence) return;
-        emit({kind:'activity',sequence});
-        last=Date.now();
-        sent=sequence;
-    }
-    function update({type,properties:p}) {
-        if (type==='message.updated' && p.info.sessionID===session) {
-            const info=p.info;
-            if (info.role==='user') user ??= info.id;
-            if (user && info.role==='assistant' && info.parentID===user && !messages.has(info.id)) {
-                messages.set(info.id,new Map());
-            }
-            return;
-        }
-        if (type!=='message.part.updated' && type!=='message.part.delta') return;
-        const part=p.part || p;
-        const parts=messages.get(part.messageID);
-        if (!parts || part.sessionID!==session) return;
-        if (p.part) {
-            if (!['text','tool','reasoning','step-start','step-finish'].includes(part.type)) return;
-            if (part.synthetic || part.ignored) return;
-            parts.set(part.id,entry(part));
-        } else if (!parts.has(p.partID)) return;
-        // Count native events before batching for the WebRTC data channel.
+    let sequence=0,last=0;
+    return event=>{
+        if (event.data?.sessionID!==session || !/^session[.](step|text|tool|reasoning)[.]/.test(event.type)) return;
         sequence++;
-        if (Date.now()-last>=100) flush();
-    }
-    function previous(info) {
-        flush();
-        if (info.parentID!==user) return [];
-        return Array.from(messages).flatMap(([id,parts])=>id===info.id ? [] : [...parts.values()]);
-    }
-    return {update,previous};
+        if (Date.now()-last<100) return;
+        last=Date.now();
+        emit({kind:'activity',sequence});
+    };
 }
 
 // Both the API and the read-only SQLite reader use these v2 boundaries.

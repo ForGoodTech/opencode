@@ -40,30 +40,30 @@ export default {id:"surestinfo.previews",async setup({session}) {
         return cache.get(key);
     }
     await session.hook('context',output=>{
-            let remaining=count,attempts=count*2;
-            const seen=new Set();
-            // Start with the most recent tool results, then leave the
-            // chronological order of the surviving parts intact.
-            for (let index=output.messages.length-1;index>=0;index--) {
-                const message=output.messages[index];
-                if (message.role!=='tool' && message.role!=='assistant') continue;
-                const content=message.content.map(part=>{
-                    if (part.type!=='tool-result' || part.result.type!=='content' || !part.result.value.some(image)) return part;
-                    const value=[];
-                    for (const file of part.result.value) {
-                        if (!image(file)) {value.push(file);continue;}
-                        if (!remaining || !attempts) continue;
-                        attempts--;
-                        const uri=preview(file.uri);
-                        if (!uri || seen.has(uri)) continue;
-                        seen.add(uri);
-                        remaining--;
-                        value.push({...file,mime:'image/jpeg',uri});
-                    }
-                    value.push({type:'text',text:note});
-                    return {...part,result:{type:'content',value}};
-                });
-                output.messages[index]={...message,content};
-            }
+        let remaining=count,attempts=count*2;
+        const seen=new Set();
+        // Start with the most recent tool results, then leave the
+        // chronological order of the surviving parts intact.
+        for (let index=output.messages.length-1;index>=0;index--) {
+            const message=output.messages[index];
+            if (message.role!=='tool' && message.role!=='assistant') continue;
+            const content=message.content.map(part=>{
+                if (part.type!=='tool-result' || part.result.type!=='content' || !part.result.value.some(image)) return part;
+                const value=[];
+                for (const file of part.result.value) {
+                    if (!image(file)) {value.push(file);continue;}
+                    if (!remaining || !attempts) continue;
+                    attempts--;
+                    const uri=preview(file.uri);
+                    if (!uri || seen.has(uri)) continue;
+                    seen.add(uri);
+                    remaining--;
+                    value.push({...file,mime:'image/jpeg',uri});
+                }
+                value.push({type:'text',text:note});
+                return {...part,result:{type:'content',value}};
+            });
+            output.messages[index]={...message,content};
+        }
     });
 }};

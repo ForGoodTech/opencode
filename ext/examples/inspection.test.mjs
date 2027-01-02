@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {directory} from '../docker/pi/inspection.mjs';
 import {captureVideos} from '../docker/pi/saved-video.mjs';
-import previews from '../docker/pi/tool-previews.mjs';
+import previews from '../docker/pi/plugins/tool-previews/index.js';
 
 const root=mkdtempSync(join(tmpdir(),'si-inspect-'));
 const cwd=process.cwd();

@@ -353,7 +353,7 @@ try {
     await run({type:'oc.delete',session:deadline.find(e=>e.kind==='created').session});
     assert.equal(await pid(),first);
     assert.ok(Number.isSafeInteger(first) && first > 1);
-    process.kill(-first, 'SIGKILL'); // Include the npm launcher and its native child.
+    process.kill(-first, 'SIGKILL'); // Include the native server and its child processes.
     await delay(200);
     const restored = await run({type:'oc.list'});
     assert.ok(restored.some(e=>e.session===session));

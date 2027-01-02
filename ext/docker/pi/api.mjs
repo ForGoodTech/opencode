@@ -1,7 +1,7 @@
 import {wait} from './native-request.mjs';
-import {history,reply,transcript,entry} from './turns.mjs';
+import {history,reply,transcript,entry,observe} from './turns.mjs';
 import {images} from './files.mjs';
-import {settings} from './settings.mjs';
+import {catalog,settings} from './settings.mjs';
 // OpenCode v2 sessions and message parts are native to this runtime.
 // Pass only fixed categories across the boundary. Provider messages can
 // contain account identifiers, response bodies and credential material.
@@ -30,7 +30,7 @@ export async function execute(base, request, model, emit, {headers, signal, team
     if (request.type==='oc.settings') {
         const limit = AbortSignal.timeout(30000);
         const deadline = signal ? AbortSignal.any([limit,signal]) : limit;
-        return settings(path=>api(path,undefined,'GET',deadline),request,model,emit,options);
+        return settings(path=>api(path,undefined,'GET',deadline),request,model,emit,options,deadline);
     }
     // Bound each frame even for JSON-escaped control characters and emoji.
     function text(kind, value) {
@@ -63,6 +63,11 @@ export async function execute(base, request, model, emit, {headers, signal, team
             if (!s.parentID) session('session', s);
         }
         return;
+    }
+    if (request.type==='oc.prompt' && options?.mcp && Object.values(options.mcp).some(m=>m.enabled!==false)) {
+        const timeout=AbortSignal.timeout(25000);
+        const deadline=signal ? AbortSignal.any([signal,timeout]) : timeout;
+        await catalog(path=>api(path,undefined,'GET',deadline),deadline).catch(()=>signal?.throwIfAborted());
     }
     let attachments;
     try { attachments = images(request.images); }
@@ -111,13 +116,7 @@ export async function execute(base, request, model, emit, {headers, signal, team
     const controller=new AbortController();
     const events=await fetch(base+'/event',{headers,signal:signal ? AbortSignal.any([controller.signal,signal]) : controller.signal});
     if (!events.ok) throw Error('Events unavailable');
-    let sequence=0,last=0;
-    const stream=progress(events.body,event=>{
-        if (event.data?.sessionID!==id || !/^session[.](step|text|tool|reasoning)[.]/.test(event.type)) return;
-        if (Date.now()-last<100) return;
-        last=Date.now();
-        emit({kind:'activity',sequence:++sequence});
-    }).catch(()=>{});
+    const stream=progress(events.body,observe(id,emit)).catch(()=>{});
     let stopping;
     function abort() {
         stopping=fetch(base+path+'/interrupt',{method:'POST',headers,signal:AbortSignal.timeout(5000)})
@@ -146,7 +145,7 @@ export async function execute(base, request, model, emit, {headers, signal, team
     } catch (error) {
         if (!stopping) abort();
         if (!signal || signal.aborted) throw error;
-        const timed=error.type==='TimeoutError' || ['UND_ERR_HEADERS_TIMEOUT','UND_ERR_BODY_TIMEOUT','ETIMEDOUT'].includes(error.cause?.code);
+        const timed=error.name==='TimeoutError' || ['UND_ERR_HEADERS_TIMEOUT','UND_ERR_BODY_TIMEOUT','ETIMEDOUT'].includes(error.cause?.code);
         emit({kind:'fault',code:timed?'timeout':'native'});
     } finally {
         signal?.removeEventListener('abort', abort);
